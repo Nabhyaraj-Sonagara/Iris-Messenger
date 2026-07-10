@@ -1,0 +1,15 @@
+# Xcode / XcodeGen — LanLink.xcodeproj is generated from project.yml,
+# regenerate with `xcodegen generate` instead of committing it.
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+DerivedData/
+.build/
+.swiftpm/
+*.moved-aside
+
+# macOS
+.DS_Store
+
+# Claude Code session/config directory — not part of the app source.
+.claude/
