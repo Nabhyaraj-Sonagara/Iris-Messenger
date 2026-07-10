@@ -42,13 +42,30 @@ enum PayloadKind: String, Codable {
     case nudge
     case ping
     case pong
+    /// Peer keyboard activity — drives the "typing…" indicator.
+    case typing
+    /// Announces an incoming file: name, size, chunk count.
+    case fileStart
+    /// One slice of a file transfer, delivered in order.
+    case fileChunk
+    /// A kind this build doesn't recognize (a newer peer). Ignored on
+    /// receipt instead of tearing the session down, so future protocol
+    /// additions stay backward-compatible from here on.
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PayloadKind(rawValue: raw) ?? .unknown
+    }
 }
 
 struct SecurePayload: Codable {
     let kind: PayloadKind
     /// Message identity (deduplicates redelivery); random for other kinds.
+    /// For file transfers this is the transfer ID shared by the `fileStart`
+    /// header and every `fileChunk` that follows.
     let id: UUID
-    /// Message body; nil for nudge/ping/pong.
+    /// Message body; nil for every other kind.
     let text: String?
     /// Whisper Mode flag — encrypted alongside the text so the network
     /// can't tell whispers apart from normal messages.
@@ -58,6 +75,62 @@ struct SecurePayload: Codable {
     let sentAt: TimeInterval
     /// Pong only: the `sentAt` of the ping being answered.
     let echo: TimeInterval?
+
+    // ── Attachment transfer (fileStart / fileChunk) ──
+    /// fileStart: the original file name (display only — sanitized on receipt).
+    let fileName: String?
+    /// fileStart: total payload bytes, so the receiver can pre-validate.
+    let fileSize: Int?
+    /// fileStart: how many `fileChunk` packets follow.
+    let totalChunks: Int?
+    /// fileChunk: 0-based position of this slice.
+    let chunkIndex: Int?
+    /// fileChunk: the raw slice bytes (base64 inside the sealed JSON).
+    let chunk: Data?
+
+    /// typing: true while the peer's draft is non-empty.
+    let isTyping: Bool?
+
+    init(kind: PayloadKind,
+         id: UUID,
+         text: String?,
+         isWhisper: Bool,
+         sentAt: TimeInterval,
+         echo: TimeInterval?,
+         fileName: String? = nil,
+         fileSize: Int? = nil,
+         totalChunks: Int? = nil,
+         chunkIndex: Int? = nil,
+         chunk: Data? = nil,
+         isTyping: Bool? = nil) {
+        self.kind = kind
+        self.id = id
+        self.text = text
+        self.isWhisper = isWhisper
+        self.sentAt = sentAt
+        self.echo = echo
+        self.fileName = fileName
+        self.fileSize = fileSize
+        self.totalChunks = totalChunks
+        self.chunkIndex = chunkIndex
+        self.chunk = chunk
+        self.isTyping = isTyping
+    }
+}
+
+/// Attachment transfer parameters, shared by sender and receiver.
+enum FileTransferConfig {
+    /// Raw bytes per `fileChunk`. The chunk is base64-encoded twice on the
+    /// wire (payload JSON, then the sealed blob inside the packet JSON),
+    /// inflating it ~1.8× — 192 KiB stays comfortably under
+    /// `FrameCodec.maxFrameLength`.
+    static let chunkSize = 192 * 1024
+    /// Hard per-file ceiling. Both ends hold the whole file in memory
+    /// during a transfer, so this bounds the allocation a peer can force.
+    static let maxFileBytes = 100 * 1024 * 1024
+    /// An incoming transfer that receives no chunk for this long is
+    /// abandoned (the sender died mid-stream; transfers don't resume).
+    static let stallTimeout: TimeInterval = 30
 }
 
 /// Shared JSON coders (JSONEncoder/Decoder are safe to share once configured).

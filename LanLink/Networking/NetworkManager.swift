@@ -45,6 +45,19 @@ final class NetworkManager {
     /// A handshake completed: (peer MAC, peer name, peer public key).
     /// The view model uses this for TOFU key pinning.
     var onHandshake: ((String, String?, Data) -> Void)?
+    /// An incoming file transfer announced itself:
+    /// (peer MAC, peer name, the `fileStart` payload).
+    var onFileStart: ((String, String?, SecurePayload) -> Void)?
+    /// Attachment transfer progress 0…1, keyed by transfer/message ID.
+    /// Fires for both outgoing sends and incoming receives.
+    var onFileProgress: ((UUID, Double) -> Void)?
+    /// An incoming file finished assembling:
+    /// (peer MAC, transfer ID, file name, the complete bytes).
+    var onFileComplete: ((String, UUID, String, Data) -> Void)?
+    /// A file transfer in either direction failed or stalled: transfer ID.
+    var onFileFailed: ((UUID) -> Void)?
+    /// The peer's typing state changed: (peer MAC, isTyping).
+    var onTyping: ((String, Bool) -> Void)?
 
     // MARK: Private state — touched only on `queue`.
 
@@ -65,6 +78,10 @@ final class NetworkManager {
     private var latency: [String: TimeInterval] = [:]
     /// Messages waiting for a session, per peer.
     private var outbox: [String: [PendingSend]] = [:]
+    /// Outgoing files waiting for a session, per peer.
+    private var fileOutbox: [String: [OutgoingFile]] = [:]
+    /// Incoming file transfers being assembled, keyed by transfer ID.
+    private var incomingFiles: [UUID: IncomingFile] = [:]
     /// Peers whose session recently died or whose dial recently failed.
     /// A Bonjour record can outlive the actual peer by minutes (sleep,
     /// cable pull) — this suppresses the green dot until a live session
@@ -81,6 +98,26 @@ final class NetworkManager {
         let hostHint: String?
         let enqueuedAt: Date
         let completion: ((Bool) -> Void)?
+    }
+
+    private struct OutgoingFile {
+        let id: UUID
+        let name: String
+        let data: Data
+        let isWhisper: Bool
+        let hostHint: String?
+        let enqueuedAt: Date
+        let completion: ((Bool) -> Void)?
+    }
+
+    private struct IncomingFile {
+        let mac: String
+        let name: String
+        let size: Int
+        let totalChunks: Int
+        var buffer: Data
+        var nextChunk: Int
+        var lastChunkAt: Date
     }
 
     // MARK: - Lifecycle
@@ -140,6 +177,53 @@ final class NetworkManager {
                                         echo: nil)
             self.deliver(payload, to: MACAddress.normalize(mac),
                          hostHint: hostHint, completion: nil)
+        }
+    }
+
+    /// Encrypts and streams a file to a peer. The file is split into
+    /// chunks that stay under the frame ceiling; each chunk is sent only
+    /// after the transport consumed the previous one (backpressure), with
+    /// progress reported via `onFileProgress`. If no session exists the
+    /// file waits in the outbox like a message and fails after the same
+    /// timeout.
+    func sendFile(_ data: Data,
+                  named name: String,
+                  isWhisper: Bool,
+                  id: UUID,
+                  to mac: String,
+                  hostHint: String? = nil,
+                  completion: ((Bool) -> Void)? = nil) {
+        queue.async {
+            let mac = MACAddress.normalize(mac)
+            let file = OutgoingFile(id: id,
+                                    name: name,
+                                    data: data,
+                                    isWhisper: isWhisper,
+                                    hostHint: hostHint,
+                                    enqueuedAt: Date(),
+                                    completion: completion)
+            if self.established[mac] != nil {
+                self.stream(file, to: mac)
+            } else {
+                self.fileOutbox[mac, default: []].append(file)
+                self.attemptConnection(to: mac, hostHint: hostHint)
+            }
+        }
+    }
+
+    /// Relays keyboard activity for the "typing…" indicator. Best-effort:
+    /// only sent over live sessions and never queued — a stale typing
+    /// signal is worse than none.
+    func sendTyping(_ isTyping: Bool, to mac: String) {
+        queue.async {
+            guard let session = self.established[MACAddress.normalize(mac)] else { return }
+            session.send(SecurePayload(kind: .typing,
+                                       id: UUID(),
+                                       text: nil,
+                                       isWhisper: false,
+                                       sentAt: Date().timeIntervalSince1970,
+                                       echo: nil,
+                                       isTyping: isTyping))
         }
     }
 
@@ -317,11 +401,133 @@ final class NetworkManager {
     }
 
     private func flushOutbox(for mac: String) {
-        guard let session = established[mac], let queued = outbox[mac] else { return }
-        outbox[mac] = nil
-        for item in queued {
-            let ok = session.send(item.payload)
-            notifyMain { item.completion?(ok) }
+        guard let session = established[mac] else { return }
+        if let queued = outbox[mac] {
+            outbox[mac] = nil
+            for item in queued {
+                let ok = session.send(item.payload)
+                notifyMain { item.completion?(ok) }
+            }
+        }
+        if let files = fileOutbox[mac] {
+            fileOutbox[mac] = nil
+            for file in files { stream(file, to: mac) }
+        }
+    }
+
+    // MARK: - File transfer, outgoing
+
+    /// Streams one file over the established session: a `fileStart` header,
+    /// then the chunks in order. Each chunk is dispatched from the previous
+    /// chunk's contentProcessed callback, so the transfer is paced by the
+    /// socket instead of dumping the whole file into the send buffer.
+    private func stream(_ file: OutgoingFile, to mac: String) {
+        guard let session = established[mac] else {
+            notifyMain { file.completion?(false); self.onFileFailed?(file.id) }
+            return
+        }
+        let totalChunks = max(1, (file.data.count + FileTransferConfig.chunkSize - 1)
+                                 / FileTransferConfig.chunkSize)
+        let header = SecurePayload(kind: .fileStart,
+                                   id: file.id,
+                                   text: nil,
+                                   isWhisper: file.isWhisper,
+                                   sentAt: Date().timeIntervalSince1970,
+                                   echo: nil,
+                                   fileName: file.name,
+                                   fileSize: file.data.count,
+                                   totalChunks: totalChunks)
+        guard session.send(header) else {
+            notifyMain { file.completion?(false); self.onFileFailed?(file.id) }
+            return
+        }
+        sendChunk(0, of: file, totalChunks: totalChunks, over: session)
+    }
+
+    /// One step of the paced stream. If the session dies mid-transfer the
+    /// chunk's callback reports failure and the chain stops (transfers are
+    /// not resumed across reconnects — the user retries).
+    private func sendChunk(_ index: Int,
+                           of file: OutgoingFile,
+                           totalChunks: Int,
+                           over session: PeerConnection) {
+        if index == totalChunks {
+            notifyMain {
+                self.onFileProgress?(file.id, 1)
+                file.completion?(true)
+            }
+            return
+        }
+        let lower = index * FileTransferConfig.chunkSize
+        let upper = min(file.data.count, lower + FileTransferConfig.chunkSize)
+        let payload = SecurePayload(kind: .fileChunk,
+                                    id: file.id,
+                                    text: nil,
+                                    isWhisper: false,
+                                    sentAt: Date().timeIntervalSince1970,
+                                    echo: nil,
+                                    chunkIndex: index,
+                                    chunk: file.data.subdata(in: lower..<upper))
+        session.send(payload) { [weak self] processed in
+            guard let self else { return }
+            guard processed else {
+                self.notifyMain { file.completion?(false); self.onFileFailed?(file.id) }
+                return
+            }
+            self.notifyMain {
+                self.onFileProgress?(file.id, Double(index + 1) / Double(totalChunks))
+            }
+            self.sendChunk(index + 1, of: file, totalChunks: totalChunks, over: session)
+        }
+    }
+
+    // MARK: - File transfer, incoming assembly
+
+    private func handleFileStart(_ payload: SecurePayload, from mac: String, senderName: String?) {
+        guard let name = payload.fileName,
+              let size = payload.fileSize, size >= 0, size <= FileTransferConfig.maxFileBytes,
+              let totalChunks = payload.totalChunks, totalChunks >= 1,
+              // A peer can't announce more chunks than the size implies —
+              // rejects absurd allocations up front.
+              totalChunks <= size / FileTransferConfig.chunkSize + 1
+        else { return }
+        incomingFiles[payload.id] = IncomingFile(mac: mac,
+                                                 name: name,
+                                                 size: size,
+                                                 totalChunks: totalChunks,
+                                                 buffer: Data(),
+                                                 nextChunk: 0,
+                                                 lastChunkAt: Date())
+        notifyMain { self.onFileStart?(mac, senderName, payload) }
+    }
+
+    private func handleFileChunk(_ payload: SecurePayload, from mac: String) {
+        guard var transfer = incomingFiles[payload.id], transfer.mac == mac,
+              let index = payload.chunkIndex, let chunk = payload.chunk else { return }
+        // TCP delivers in order, so a gap means the sender restarted or the
+        // stream is corrupt; oversize means the header lied. Abandon either way.
+        guard index == transfer.nextChunk,
+              transfer.buffer.count + chunk.count <= transfer.size else {
+            incomingFiles[payload.id] = nil
+            notifyMain { self.onFileFailed?(payload.id) }
+            return
+        }
+        transfer.buffer.append(chunk)
+        transfer.nextChunk += 1
+        transfer.lastChunkAt = Date()
+
+        if transfer.nextChunk == transfer.totalChunks {
+            incomingFiles[payload.id] = nil
+            guard transfer.buffer.count == transfer.size else {
+                notifyMain { self.onFileFailed?(payload.id) }
+                return
+            }
+            let assembled = transfer
+            notifyMain { self.onFileComplete?(mac, payload.id, assembled.name, assembled.buffer) }
+        } else {
+            incomingFiles[payload.id] = transfer
+            let fraction = Double(transfer.nextChunk) / Double(transfer.totalChunks)
+            notifyMain { self.onFileProgress?(payload.id, fraction) }
         }
     }
 
@@ -375,6 +581,27 @@ final class NetworkManager {
             if let next = alive.first {
                 attemptConnection(to: mac, hostHint: next.hostHint)
             }
+        }
+
+        // Queued file sends expire on the same clock as messages…
+        for (mac, files) in fileOutbox {
+            let expired = files.filter { now.timeIntervalSince($0.enqueuedAt) > Config.sendTimeout }
+            let alive = files.filter { now.timeIntervalSince($0.enqueuedAt) <= Config.sendTimeout }
+            fileOutbox[mac] = alive.isEmpty ? nil : alive
+            for file in expired {
+                notifyMain { file.completion?(false); self.onFileFailed?(file.id) }
+            }
+            if let next = alive.first {
+                attemptConnection(to: mac, hostHint: next.hostHint)
+            }
+        }
+
+        // …and half-assembled incoming transfers that stopped making
+        // progress are abandoned (the sender died; transfers don't resume).
+        for (id, transfer) in incomingFiles
+        where now.timeIntervalSince(transfer.lastChunkAt) > FileTransferConfig.stallTimeout {
+            incomingFiles[id] = nil
+            notifyMain { self.onFileFailed?(id) }
         }
 
         pushPresence()
@@ -466,8 +693,17 @@ extension NetworkManager: PeerConnectionDelegate {
             notifyMain { self.onMessage?(mac, name, payload) }
         case .nudge:
             notifyMain { self.onNudge?(mac, name) }
+        case .typing:
+            let isTyping = payload.isTyping ?? false
+            notifyMain { self.onTyping?(mac, isTyping) }
+        case .fileStart:
+            handleFileStart(payload, from: mac, senderName: name)
+        case .fileChunk:
+            handleFileChunk(payload, from: mac)
         case .ping, .pong:
             break // handled inside PeerConnection
+        case .unknown:
+            break // newer peer; ignored for forward compatibility
         }
     }
 
@@ -496,6 +732,13 @@ extension NetworkManager: PeerConnectionDelegate {
         if let mac = connection.remoteMAC ?? connection.expectedMAC,
            established[mac] == nil {
             unreachableSince[mac] = Date()
+            // Fail that peer's half-assembled incoming transfers right away
+            // rather than waiting for the stall sweep — chunks can't resume
+            // on a new session.
+            for (id, transfer) in incomingFiles where transfer.mac == mac {
+                incomingFiles[id] = nil
+                notifyMain { self.onFileFailed?(id) }
+            }
         }
         pushPresence()
     }

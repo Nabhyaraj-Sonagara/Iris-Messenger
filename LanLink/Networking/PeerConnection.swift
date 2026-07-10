@@ -128,9 +128,17 @@ final class PeerConnection {
 
     /// Seals a payload with the outgoing session key and writes it to the socket.
     /// Returns `false` when no established session exists yet.
+    ///
+    /// `whenProcessed` (fired on the network queue) reports when the
+    /// transport has consumed the frame — file transfers use it to pace
+    /// chunk writes so a large file never sits in the socket buffer at
+    /// once. It also fires `false` on any failure path.
     @discardableResult
-    func send(_ payload: SecurePayload) -> Bool {
-        guard isEstablished, let key = sendKey else { return false }
+    func send(_ payload: SecurePayload, whenProcessed: ((Bool) -> Void)? = nil) -> Bool {
+        guard isEstablished, let key = sendKey else {
+            whenProcessed?(false)
+            return false
+        }
         do {
             let plaintext = try WireCoding.encoder.encode(payload)
             let ciphertext = try crypto.seal(plaintext, using: key)
@@ -138,8 +146,10 @@ final class PeerConnection {
                                         senderMAC: localMAC,
                                         senderName: nil,
                                         publicKey: nil,
-                                        ciphertext: ciphertext))
+                                        ciphertext: ciphertext),
+                             whenProcessed: whenProcessed)
         } catch {
+            whenProcessed?(false)
             return false
         }
     }
@@ -169,10 +179,18 @@ final class PeerConnection {
     /// Returns `false` if the packet could not be framed (e.g. oversized) —
     /// callers must not report such a payload as sent.
     @discardableResult
-    private func sendFrame(_ packet: WirePacket) -> Bool {
-        guard let data = try? FrameCodec.frame(packet) else { return false }
+    private func sendFrame(_ packet: WirePacket, whenProcessed: ((Bool) -> Void)? = nil) -> Bool {
+        guard let data = try? FrameCodec.frame(packet) else {
+            whenProcessed?(false)
+            return false
+        }
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
-            if error != nil { self?.cancel() }
+            if error != nil {
+                self?.cancel()
+                whenProcessed?(false)
+            } else {
+                whenProcessed?(true)
+            }
         })
         return true
     }
@@ -284,8 +302,13 @@ final class PeerConnection {
 
     private func dispatch(_ payload: SecurePayload, from mac: String) {
         switch payload.kind {
-        case .message, .nudge:
+        case .message, .nudge, .typing, .fileStart, .fileChunk:
             delegate?.peerConnection(self, didReceive: payload, from: mac)
+
+        case .unknown:
+            // A newer peer sent a kind we don't understand. It decrypted and
+            // authenticated fine, so the session is healthy — just skip it.
+            break
 
         case .ping:
             // ── HEARTBEAT, RESPONDER SIDE ────────────────────────────────

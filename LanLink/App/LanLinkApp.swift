@@ -6,6 +6,7 @@ struct LanLinkApp: App {
 
     private let container: ModelContainer
     @State private var viewModel: LanLinkViewModel
+    @State private var theme: ThemeManager
 
     init() {
         do {
@@ -13,25 +14,34 @@ struct LanLinkApp: App {
         } catch {
             fatalError("Failed to create SwiftData container: \(error)")
         }
-        // App.init is nonisolated; the main context and the view model are
-        // MainActor-bound. App startup runs on the main thread, so this
-        // assumption is sound.
+        // App.init is nonisolated; the main context, the view model and the
+        // theme manager are MainActor-bound. App startup runs on the main
+        // thread, so this assumption is sound.
         let container = self.container
-        let vm = MainActor.assumeIsolated {
-            LanLinkViewModel(network: NetworkManager(),
-                             context: container.mainContext)
+        let (vm, themeManager) = MainActor.assumeIsolated {
+            (LanLinkViewModel(network: NetworkManager(),
+                              context: container.mainContext),
+             ThemeManager())
         }
         _viewModel = State(initialValue: vm)
+        _theme = State(initialValue: themeManager)
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environment(viewModel)
+                .environment(theme)
                 .frame(minWidth: 720, minHeight: 460)
         }
         .modelContainer(container)
         .windowToolbarStyle(.unified)
+
+        // Appearance customization lives in the standard Settings window (⌘,).
+        Settings {
+            SettingsView()
+                .environment(theme)
+        }
 
         // The menu bar presence — the receiving half of "Nudge". When one
         // arrives, `nudgePulse` re-fires the bounce symbol effect AND the

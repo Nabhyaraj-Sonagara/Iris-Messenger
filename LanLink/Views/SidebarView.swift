@@ -30,7 +30,9 @@ struct SidebarView: View {
                     ForEach(contacts) { contact in
                         DeviceRow(title: contact.displayName,
                                   mac: contact.macAddress,
-                                  presence: viewModel.presence[contact.macAddress])
+                                  presence: viewModel.presence[contact.macAddress],
+                                  unread: viewModel.unreadCounts[contact.macAddress] ?? 0,
+                                  isTyping: viewModel.typingPeers.contains(contact.macAddress))
                             .tag(contact.macAddress)
                             .contextMenu {
                                 Button("Rename…") {
@@ -51,7 +53,9 @@ struct SidebarView: View {
                     ForEach(nearbyPeers) { peer in
                         DeviceRow(title: peer.name ?? "Device \(peer.mac)",
                                   mac: peer.mac,
-                                  presence: peer)
+                                  presence: peer,
+                                  unread: viewModel.unreadCounts[peer.mac] ?? 0,
+                                  isTyping: viewModel.typingPeers.contains(peer.mac))
                             .tag(peer.mac)
                     }
                 }
@@ -111,9 +115,13 @@ struct SidebarView: View {
 }
 
 private struct DeviceRow: View {
+    @Environment(ThemeManager.self) private var theme
+
     let title: String
     let mac: String
     let presence: PeerPresence?
+    var unread: Int = 0
+    var isTyping: Bool = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -121,12 +129,26 @@ private struct DeviceRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .lineLimit(1)
-                Text(mac)
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                if isTyping {
+                    Text("typing…")
+                        .font(.caption2.italic())
+                        .foregroundStyle(theme.bubbleTheme.accent)
+                } else {
+                    Text(mac)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
-            if let latency = presence?.latency {
+            if unread > 0 {
+                Text("\(unread)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(theme.bubbleTheme.accent, in: Capsule())
+                    .accessibilityLabel("\(unread) unread")
+            } else if let latency = presence?.latency {
                 Text("\(Int(latency * 1000)) ms")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)

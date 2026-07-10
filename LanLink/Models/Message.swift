@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import UniformTypeIdentifiers
 
 /// A single chat message, persisted locally with SwiftData.
 ///
@@ -27,6 +28,17 @@ final class Message {
     var statusRaw: String
     var contact: Contact?
 
+    // ── Attachment (nil on plain text messages) ──
+
+    /// Original file name, shown in the bubble ("IMG_0412.jpeg").
+    var attachmentName: String?
+    /// File name inside the local attachments directory. Stored relative —
+    /// the sandbox container path can change between launches. `nil` while
+    /// an incoming transfer is still assembling (or after it failed).
+    var attachmentFile: String?
+    /// Payload size in bytes.
+    var attachmentSize: Int?
+
     enum DeliveryStatus: String {
         case sending   // queued, waiting for a live encrypted session
         case sent      // handed to the peer's TCP connection
@@ -52,5 +64,20 @@ final class Message {
         self.isWhisper = isWhisper
         self.timestamp = timestamp
         self.statusRaw = status.rawValue
+    }
+}
+
+extension Message {
+    var isAttachment: Bool { attachmentName != nil }
+
+    /// Resolved on demand against the current container location.
+    var attachmentURL: URL? { attachmentFile.map(AttachmentStore.url(for:)) }
+
+    /// Whether the attachment should render as an inline thumbnail.
+    var isImageAttachment: Bool {
+        guard let name = attachmentName else { return false }
+        let ext = (name as NSString).pathExtension
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .image)
     }
 }

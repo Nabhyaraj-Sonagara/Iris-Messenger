@@ -54,13 +54,36 @@ System Settings → Network → Firewall isn't blocking inbound connections.
 
 ## Feature notes
 
+- **File & image sharing** (📎 button, or drop a file anywhere in the
+  chat): any file up to 100 MB travels over the same encrypted session,
+  chunked and streamed with live progress on both ends. Images render as
+  inline thumbnails; other files get a card with Open / Save As… / Show in
+  Finder. Whisper Mode blurs images too.
 - **Nudge** (👋 button): sends an encrypted attention packet — the peer's
   menu bar icon bounces, their Dock icon bounces, and a soft "Tink" plays.
 - **Whisper Mode** (🌙 toggle): the message arrives blurred on the peer's
   screen; they must hover the mouse over the bubble to reveal it.
+- **Typing indicators**: encrypted like everything else — the peer sees
+  "typing…" in the chat title, a pulsing three-dot bubble, and in the sidebar.
+- **Unread badges**: chats that aren't front-most collect a count badge in
+  the sidebar and play a soft pop.
 - **Signal bars**: the Wi-Fi icon in the chat toolbar reflects measured
   round-trip latency to that peer (encrypted ping every 5 s):
   3 bars < 40 ms, 2 bars < 120 ms, 1 bar above.
+
+## Customization & Liquid Glass
+
+Open **Settings (⌘,) → Appearance** to make LanLink yours:
+
+- **Message bubbles**: six gradient themes (the accent color follows).
+- **Chat background**: preset color-field gradients (rendered as
+  MeshGradients on macOS 15+), your own photo, or none — plus a dimming
+  slider for readability.
+- **Liquid Glass surfaces**: the input bar, received bubbles and banners
+  sit on glass. Built with Xcode 26 and run on macOS 26 (Tahoe), this is
+  the real system `glassEffect`; on macOS 14/15 LanLink falls back to a
+  translucent-material approximation. A toggle turns glass off entirely.
+- **Appearance**: follow the system, or force Light/Dark.
 
 ## Security model
 
