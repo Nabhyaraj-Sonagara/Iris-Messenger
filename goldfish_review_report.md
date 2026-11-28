@@ -1,5 +1,7 @@
 # Goldfish Annotated Review Report
 
+**Status:** resolved. Auto-accepted on 2026-11-28: all PROPOSE FIX items applied to `docs/designs/lanlink-v2.md` (and `design_draft.md`), with the DetailedRange consistency edits. CONTEST (Issue 4 wording) and DECLINE (structural N1) left as recorded.
+
 **Target:** `docs/designs/lanlink-v2.md`, FeatureRange lines 1–861
 **Source:** `critic_report.md`, Stage 7 round 1 (reviewers `egm-design`, `egm-structural` and `egm-style`)
 
