@@ -101,3 +101,17 @@ These are open Stage 8 scope items:
 * N9: `/key` duplicates VerifyView.
 * IC-1: the reason given for not relaying.
 * IC-4: room messages lost during a presence flap should be listed in Risks.
+
+---
+
+# Addendum: Stage 9 round 2 Blockers (2026-11-29)
+
+**Status:** resolved. The author asked for the remaining Blockers to be fixed. Source: `implementation_readiness_report.md`, round 2.
+
+| Blocker | Author decision / fix | Where |
+| :--- | :--- | :--- |
+| R2-B1: no key pinned at first contact; no Nearby → chat path | **Author's decision: a key is pinned only when the user acts.** That happens on starting a chat from Nearby, accepting a Request, or finishing Connect by IP. A Request holds a *provisional* key. If that key changes before you accept, it is replaced and the request shows a notice. The router keeps a session table with a trust state for each session: pinned, unknown, provisional, quarantined, or refused. New calls: `openChat(withPeer:)`, `acceptRequest(deviceID:)`, `connect(toHost:)`. Sends use pinned sessions only, and every contact you can send to has a pin. | §2, §8, items 11a, 16, 19, 20, 21, 22, 34 |
+| R2-B2: `/verify` can't be built | The handshake transcript is now carried in `didBecomeReady` and `sessionOpened`. `MessageRouter` is the only owner of `VerifySession`. It sends `verify*` messages through a private `sendVerify` that skips the pin check, on any session except a refused one. `VerifySession` is a pure value with an injected `now` and `randomBytes`. Whoever starts first commits; if both start at once, the lower peer ID wins. `VerifyView` only reads the router's state. | items 5, 9, 10, 11a, 21, 22 (new `VerifyFlowTests`) |
+| R2-B3: `xcodegen generate` fails in Phase 0 | The test target's sources are written as XcodeGen YAML. `LanLink/Services` and `LanLink/Commands` are marked `optional: true`. | item 1 |
+
+**Still open:** the round 2 Majors (R2-M1 to R2-M30) were not part of this pass. Their status is unchanged in `implementation_readiness_report.md`. R2-M5 (Connect by IP matching) is now resolved by `connect(toHost:)` and the `address` rule in item 10.

@@ -323,7 +323,8 @@ socket work on a background queue.
 `AsyncStream` on the main actor, replacing the nine closures:
 
 *   `presence([PeerPresence])`
-*   `sessionOpened(peerID, deviceID, name, publicKey, caps, address)`
+*   `sessionOpened(peerID, deviceID, name, publicKey, caps, address,
+    transcript)`
 *   `sessionClosed(peerID)`
 *   `payload(peerID, SecurePayload)`
 *   `fileProgress(id, fraction)`, `fileComplete(peerID, id, url)`,
@@ -371,8 +372,20 @@ Rules that follow from this:
     rejected unless its `peerID` equals the fingerprint of the public key in
     the same packet. The handshake (§3) then proves the sender holds the
     matching private key.
-*   **Each contact pins one key.** A contact stores the device ID and the
-    public key seen on first contact (trust on first use, as today).
+*   **Each contact pins one key, and only the user creates a pin.**
+    Chosen by the author: a key is pinned only when the user acts, never
+    because a stranger sent something. A key is pinned when the user:
+    *   starts a chat with a Nearby Mac (LanLink dials it, waits for its
+        sealed `ready`, and pins the key from that session);
+    *   accepts a Request (the request's provisional key becomes the pin);
+    *   finishes Connect by IP (the key from that session is pinned).
+
+    A Request holds a **provisional** key: the key of the session its first
+    message came on. It is shown but not trusted. If a request's sender comes
+    back with a different key before the user decides, the provisional key is
+    replaced and the request shows "This Mac's key changed before you
+    accepted"; the user can run `/verify` before accepting. Contacts that
+    are not requests always have a pinned key.
 *   **A different key for a known device ID is a pending item, not a frozen
     contact.** If a session's `ready` names a known device ID but its key
     differs from the pinned one (for example after the contact reinstalled
@@ -725,15 +738,15 @@ send(message to conversation)
 ### 8. Requests (strangers)
 
 *   A message from a peer who is not a contact creates a `Contact` with
-    `isRequest = true`. The message is stored but makes no sound, no
-    notification and no unread badge. It appears under a collapsed "Requests"
-    row in the sidebar.
+    `isRequest = true` and the session's key as its provisional key (§2). The
+    message is stored but makes no sound, no notification and no unread
+    badge. It appears under a collapsed "Requests" row in the sidebar.
 *   Requests are capped at 20 senders and 50 text messages of at most 4 KB per
     sender; past either cap, the oldest are dropped first (G12).
 *   `fileStart` and `roster` from a request (or a non-contact) are refused:
     the router drops them and sends nothing back.
-*   Accepting a request (`/requests accept`, or the Accept button) turns it
-    into a normal contact. Declining deletes it and its messages. A declined
+*   Accepting a request (`/requests accept`, or the Accept button) pins its
+    provisional key and turns it into a normal contact. Declining deletes it and its messages. A declined
     peer can message again; there is no block list in this design.
 
 ### 9. Rooms
@@ -1064,7 +1077,7 @@ Phase 0):
 
 | Concern | Phase 0–1 | Phase 2 | Phase 3+ |
 | :--- | :--- | :--- | :--- |
-| Key pinning, pending keys, quarantine | `MessageRouter` | same | same |
+| Key pinning (only on user action), pending keys, quarantine, `/verify` | `MessageRouter` | same | same |
 | Duplicate check and acks | `MessageRouter` | same | same |
 | Waiting for a session | `MessageRouter`, in memory, 10 s (today's behaviour) | `MessageRouter` + durable `OutboxItem` rows, 7 days | same |
 | Saving and showing messages, Requests rule | `ConversationService` (direct chats only) | same | + groups, rosters |
@@ -1076,13 +1089,25 @@ Phase 0):
 #### 1. `project.yml` (Modify)
 *   **Type / Scope**: Build configuration (XcodeGen).
 *   **Proposed Changes**:
-    *   Add target `LanLinkTests` (type `bundle.unit-test`, platform macOS,
-        sources `LanLinkTests/`, resources `LanLinkTests/Fixtures/`), with
-        **no host application**, so tests never launch the app, bind port
-        42424 or touch the real Keychain. Test sources compile the app's
-        non-UI folders (`LanLink/Security`, `LanLink/Networking`,
-        `LanLink/Models`, `LanLink/Services`, `LanLink/Commands`,
-        `LanLink/Support`) directly.
+    *   Add target `LanLinkTests` (type `bundle.unit-test`, platform macOS)
+        with **no host application**, so tests never launch the app, bind
+        port 42424 or touch the real Keychain. Its sources, in XcodeGen
+        syntax:
+        ```yaml
+        sources:
+          - path: LanLinkTests
+          - path: LanLink/Security
+          - path: LanLink/Networking
+          - path: LanLink/Models
+          - path: LanLink/Support
+          - path: LanLink/Services
+            optional: true      # created in Phase 0 (item 19)
+          - path: LanLink/Commands
+            optional: true      # created in Phase 4 (item 43)
+        ```
+        `optional: true` lets `xcodegen generate` succeed while a folder
+        does not exist yet. Fixture files under `LanLinkTests/Fixtures/` are
+        picked up as resources from the `LanLinkTests` path.
     *   Add scheme `LanLink` (in `schemes:`, because `.gitignore` excludes
         `*.xcodeproj/`) with build target `LanLink`, test target
         `LanLinkTests`, and `gatherCoverageData: true`.
@@ -1196,19 +1221,36 @@ Phase 0):
         bytes, joined with `0x7C` (`|`); then `transcript` (32 raw bytes);
         then `nonceA` (32 raw bytes, the committer's); then `nonceB`
         (32 raw bytes). The first 4 bytes of the hash index the alphabet.
-    *   `struct VerifySession` runs the exchange of Technical Plan §2:
-        *   Role: the side with the lower peer ID is the **committer**.
-        *   States: `idle → committed → nonceReceived → done` (committer) or
-            `idle → awaitingReveal → done` (other side); any side can end in
-            `failed(reason)` with reason `mismatch`, `timeout` or
-            `disconnected`.
-        *   A 60 s timer starts when the first `verify*` payload is sent or
-            received.
-        *   Methods: `start() -> SecurePayload?` (committer's
-            `verifyCommit`), `receive(_ payload: SecurePayload) ->
-            SecurePayload?` (the reply, if any), `code: [String]?` once
-            `done`.
-        *   A reveal whose SHA-256 does not equal the commit → `failed(.mismatch)`.
+    *   `struct VerifySession` is a pure value type (no timers, no I/O):
+        ```swift
+        struct VerifySession {
+            init(localPeerID: String, remotePeerID: String, transcript: Data,
+                 now: Date, randomBytes: (Int) -> Data)
+            mutating func start(now: Date) -> SecurePayload        // verifyCommit
+            mutating func receive(_ p: SecurePayload, now: Date) -> SecurePayload?
+            mutating func tick(now: Date)                          // applies the timeout
+            var state: VerifyState { get }
+            var code: [String]? { get }                            // set when .done
+        }
+        enum VerifyState { case idle, committed, awaitingReveal, nonceSent,
+                           done, failed(VerifyFailure) }
+        enum VerifyFailure { case mismatch, timeout, disconnected }
+        ```
+        `randomBytes` is `SystemRandomNumberGenerator`-backed in the app and
+        deterministic in tests; `now` comes from the caller, so tests advance
+        time without waiting.
+    *   Roles: **whoever runs `/verify` first is the committer**; its
+        `start` sends `verifyCommit`. A side that receives `verifyCommit`
+        while idle becomes the responder and replies `verifyNonce`
+        (and the UI opens VerifyView). If both sides send `verifyCommit`
+        before seeing the other's, the side with the lower peer ID stays
+        committer and the other discards its own commit and answers as
+        responder. The committer then sends `verifyReveal`; both compute
+        `code`. CUJ 3 ("both users run `/verify`") therefore works in any
+        order.
+    *   Timeout: `tick` fails the session with `.timeout` 60 s after the
+        first `verify*` payload was sent or received.
+    *   A reveal whose SHA-256 does not equal the commit → `failed(.mismatch)`.
     *   Why: Technical Plan §2, CUJ 3.
 
 #### 6. `LanLink/Security/HandshakeV2.swift` (Create) and `LanLink/Security/CryptoManager.swift` (Delete)
@@ -1317,7 +1359,7 @@ Phase 0):
         protocol PeerConnectionDelegate: AnyObject {
             func peerConnection(_ c: PeerConnection, didBecomeReady peerID: String,
                                 deviceID: String, name: String,
-                                publicKey: Data, caps: [String])
+                                publicKey: Data, caps: [String], transcript: Data)
             func peerConnection(_ c: PeerConnection, didReceive payload: SecurePayload)
             func peerConnection(_ c: PeerConnection, didMeasureRoundTrip rtt: TimeInterval)
             func peerConnectionDidClose(_ c: PeerConnection)
@@ -1349,7 +1391,8 @@ Phase 0):
         enum NetworkEvent: Sendable {
             case presence([PeerPresence])
             case sessionOpened(peerID: String, deviceID: String, name: String,
-                               publicKey: Data, caps: [String], address: String?)
+                               publicKey: Data, caps: [String], address: String?,
+                               transcript: Data)
             case sessionClosed(peerID: String)
             case payload(peerID: String, SecurePayload)
             case fileProgress(id: UUID, fraction: Double)
@@ -1357,8 +1400,12 @@ Phase 0):
             case fileFailed(id: UUID)
         }
         ```
-        `address` is the remote host as a string (`"192.168.1.20"`), or
-        `nil` for Bonjour endpoints without a resolved host. Acks arrive as
+        `address` is the host string passed to `connect(toHost:port:)` for
+        a session that came from that call (so `mac.local` stays
+        `mac.local`); otherwise the resolved remote IP as a string
+        (`"192.168.1.20"`), or `nil` for Bonjour endpoints without a resolved
+        host. `transcript` is the 32-byte handshake transcript (§3), needed
+        by `/verify`. Acks arrive as
         `payload` with kind `ack`.
     *   Delivered on the main actor through `AsyncStream<NetworkEvent>`. Its
         single consumer is `MessageRouter` (item 11a), which passes results
@@ -1375,7 +1422,8 @@ Phase 0):
             func send(_ payload: SecurePayload, toPeer peerID: String) async -> Bool
             func caps(of peerID: String) async -> [String]?
             func dial(peerID: String) async
-            func connect(toHost host: String, port: UInt16) async
+            func connect(toHost host: String, port: UInt16) async   // the resulting
+                                         // sessionOpened carries address = host
             func sendFile(at url: URL, id: UUID, name: String, toPeer peerID: String,
                           payloadTemplate: SecurePayload) async -> Bool
             func close(peerID: String) async
@@ -1422,40 +1470,90 @@ Phase 0):
 
 #### 11a. `LanLink/Networking/MessageRouter.swift` (Create; Phase 0 part)
 *   **Type / Scope**: Swift, `@MainActor final class`.
-*   **Proposed Changes** (author's decision: thin router in Phase 0, outbox
-    added in Phase 2, item 35):
-    *   `init(transport: SessionTransport, context: ModelContext, identity: Identity)`;
+*   **Proposed Changes** (thin router in Phase 0; outbox added in Phase 2,
+    item 35):
+    *   `init(transport: SessionTransport, context: ModelContext, identity: Identity, clock: @escaping () -> Date = Date.init)`;
         sets itself as `transport.fileApprover`; consumes
         `transport.events` in a single `Task`.
-    *   **On `sessionOpened`**, looks up `Contact` by `deviceID`:
-        *   no contact → allow the session (a stranger; a request `Contact`
-            is created only when its first message arrives, §8);
-        *   `publicKey` equals the pin → allow;
-        *   key is in `rejectedKeys` → `transport.close(peerID:)`;
-        *   otherwise → **quarantine**: record the pending key per Technical
-            Plan §2 (one per contact; replaced only after 24 h or when the
-            pinned key reconnects), post `pendingKeyChanged` to the UI.
-    *   **On `payload`** from a quarantined session: drop it, except
-        `verifyCommit`, `verifyNonce` and `verifyReveal`, which go to the
-        active `VerifySession` for that contact. From an allowed session:
+    *   **Session table.** For every `sessionOpened` the router records a
+        `SessionInfo { peerID, deviceID, name, publicKey, caps, address,
+        transcript, trust }` keyed by peer ID, where `trust` is one of:
+
+        | `trust` | When | What is allowed |
+        | :--- | :--- | :--- |
+        | `.pinned` | a non-request `Contact` exists for the device ID and the key equals its pin | everything |
+        | `.unknown` | no `Contact` exists for the device ID | incoming text payloads become a Request (§8); outgoing: only `verify*` and the first message of a user-started chat (below) |
+        | `.provisional` | a request `Contact` exists for the device ID | incoming text goes to that request; if the key differs from the stored provisional key, the provisional key is replaced and a system line is added (§2); outgoing: only `verify*` |
+        | `.quarantined` | a non-request `Contact` exists and the key differs from its pin | only `verify*` in both directions; records the pending key (one per contact; replaced only after 24 h or when the pinned key reconnects) |
+        | refused | the key is in the contact's `rejectedKeys` | `transport.close(peerID:)` |
+
+        `sessionClosed` removes the entry. The table is the one place views
+        and services ask "who is this peer?": `func session(forPeer:) ->
+        SessionInfo?`, `func session(forDevice:) -> SessionInfo?`.
+    *   **Pinning (author's decision: only on user action).** The router
+        never pins on its own. It exposes the three user actions of §2:
+        *   `func openChat(withPeer peerID: String) async -> UUID?`: used by
+            the Nearby list and the radar. If no session exists it calls
+            `transport.dial(peerID:)` and waits up to 10 s for
+            `sessionOpened`. Then, if `trust` is `.unknown`, it creates
+            `Contact(deviceID:, isRequest: false)` with `publicKey`/`peerID`
+            from the session (the pin), creates the direct `Conversation`,
+            sets `trust = .pinned`, and returns the conversation ID. If
+            `trust` is `.pinned` it returns the existing conversation ID. If
+            `.provisional`, it behaves like `acceptRequest`. If
+            `.quarantined` it returns the conversation ID without changing
+            the pin (the banner stays).
+        *   `func acceptRequest(deviceID: String)`: sets `isRequest =
+            false`; the stored provisional key becomes the pin; live
+            sessions with that key become `.pinned`.
+        *   `func connect(toHost host: String) async -> UUID?`: used by
+            Connect by IP. Calls `transport.connect(toHost:port:)`, then
+            waits up to 10 s for the **next** `sessionOpened` that arrives
+            from that dial (the transport tags it with the dial's host, so
+            hostnames such as `mac.local` match), then pins exactly like
+            `openChat` and also stores `lastKnownAddress = host`.
+    *   **Verification (single owner).** The router owns one
+        `VerifySession` per peer ID and drives it with `clock()` and a
+        once-per-second `tick`:
+        *   `func startVerify(peerID: String)`: builds a `VerifySession`
+            from the session table entry (`transcript`, both peer IDs) and
+            sends its `verifyCommit`;
+        *   received `verify*` payloads, on a session of **any** trust
+            except refused, are passed to that peer's `VerifySession`
+            (created on first `verifyCommit` as responder), and its reply is
+            sent with `sendVerify`;
+        *   `private func sendVerify(_ p: SecurePayload, toPeer: String)`
+            calls `transport.send` directly, skipping the pin check. It
+            accepts only the three `verify*` kinds;
+        *   the router publishes state through `@Observable` property
+            `verifications: [String: VerifyState]` (peer ID → state) and
+            `codes: [String: [String]]`; `VerifyView` (item 21) only reads
+            these and calls `startVerify`, `markVerified`,
+            `acceptPendingKey` and `keepOldKey`.
+    *   **On `payload`** (after the trust check above):
         *   `ack` → mark delivered (Phase 0–1: on the in-memory entry;
             Phase 2: the `OutboxItem`). Ignored unless it comes from the
-            row's recipient.
+            recipient of that entry.
         *   `message`, `nudge`, `typing`, file `ack` and the others →
             duplicate check first: if a `Message` with the same
             (conversationID, senderID, id) exists, drop it and re-ack (if
             the peer has `ack`); if the `id` exists under another sender or
             conversation, drop it. Otherwise pass it to
-            `ConversationService.receive(_:from:)`, which saves it and
-            applies the Requests rule; after a successful save the router
-            sends `ack` if the peer has the `ack` capability. Requests are
-            acked too, so the sender's queue empties.
+            `ConversationService.receive(_:from:session:)`, which saves it
+            and applies the Requests rule using `trust` (`.unknown` → create
+            a request with the session key as provisional key;
+            `.provisional` → append to that request). After a successful
+            save the router sends `ack` if the peer has the `ack`
+            capability. Requests are acked too, so the sender's queue
+            empties.
     *   **Sending** (`send(_ payload:, to deviceID:) async -> Bool`):
-        only over a session whose key is the pinned key and whose caps
-        include `Capability.required(for:)`. In Phase 0–1, if there is no
-        such session, it dials (`transport.dial` / `connect`) and retries
-        every second for up to 10 seconds (today's behaviour), then reports
-        failure.
+        only over a session with `trust == .pinned` whose caps include
+        `Capability.required(for:)`. In Phase 0–1, if there is no such
+        session, it dials (`transport.dial` / `connect` to
+        `lastKnownAddress`) and retries every second for up to 10 seconds
+        (today's behaviour), then reports failure. Every contact a user can
+        send to has a pin (from `openChat`, `acceptRequest` or `connect`),
+        so a send never fails for lack of a pin.
     *   **File approval** (`FileApprover`):
         ```swift
         protocol FileApprover: AnyObject, Sendable {
@@ -1463,14 +1561,14 @@ Phase 0):
         }
         enum FileDecision: Sendable { case accept(maxBytes: Int), refuse, alreadyHave }
         ```
-        `refuse` for requests, non-contacts and quarantined sessions;
-        `alreadyHave` when a `Message` with that `id` already has an
-        `attachmentFile` (the router then sends `ack` for it);
-        otherwise `accept(maxBytes:)` = `groupMaxFileBytes` if the
-        `fileStart` has a group `conversationID`, else `maxFileBytes`.
+        `refuse` unless `trust == .pinned`; `alreadyHave` when a `Message`
+        with that `id` already has an `attachmentFile` (the router then
+        sends `ack` for it); otherwise `accept(maxBytes:)` =
+        `groupMaxFileBytes` if the `fileStart` has a group `conversationID`,
+        else `maxFileBytes`.
     *   Keeps the in-memory last-seen map for non-contacts (radar).
-    *   Why: one owner for pin, quarantine, dedupe and ack policy from the
-        first phase.
+    *   Why: one owner for pin, quarantine, verification, dedupe and ack
+        policy from the first phase.
 
 #### 12. `LanLink/Networking/FileTransfer.swift` (Create)
 *   **Type / Scope**: Swift, used by `SessionManager` on its queue.
@@ -1563,7 +1661,9 @@ Phase 0):
 
 #### 16. `LanLink/Models/PeerPresence.swift` (Modify)
 *   **Type / Scope**: Swift.
-*   **Proposed Changes**: `mac` → `peerID`; add `name`, `state:
+*   **Proposed Changes**: `mac` → `peerID` (the device ID of a peer is
+    looked up through the router's session table, not stored here); add
+    `name`, `state:
     PresenceState`. `isOnline` stays as `state == .connected || state ==
     .visible` (it drives `signalLevel` and `StatusDot`); `signalLevel` is
     unchanged.
@@ -1604,10 +1704,15 @@ Phase 0):
     *   `ConversationService` is created in Phase 0 for direct chats, so
         receive and send logic is written once (groups are added in
         item 38):
-        *   `receive(_ payload: SecurePayload, from deviceID: String) -> Bool`
-            saves a `Message` in the direct conversation, creates a request
-            `Contact` for a stranger (§8, Phase 1 adds the caps), and returns
-            whether it was saved (the router acks only then);
+        *   `receive(_ payload: SecurePayload, from deviceID: String, session: SessionInfo) -> Bool`
+            saves a `Message` in the direct conversation. For
+            `session.trust == .unknown` it creates a request
+            `Contact(isRequest: true)` whose provisional key is
+            `session.publicKey`; for `.provisional` it appends to that
+            request and, if `session.publicKey` differs from the stored
+            provisional key, replaces it and adds the system line of §2.
+            Phase 1 adds the caps (item 34). Returns whether it was saved
+            (the router acks only then);
         *   `send(text:whisper:to deviceID:)`, `sendFile(url:to:)`,
             `sendNudge(to:)` write the `Message` (status `queued`) and hand
             the payload to `MessageRouter.send`; the result sets `sent` or
@@ -1632,12 +1737,18 @@ Phase 0):
         `checkmark.circle.fill`, `failed` → `exclamationmark.circle`,
         `receiving` → today's progress card. Item 36 only adds the group
         tooltip.
+    *   **Starting a chat from Nearby.** Selecting a Nearby peer (sidebar or
+        radar) calls `MessageRouter.openChat(withPeer:)`; the list shows a
+        spinner on that row until it returns, then selects the returned
+        conversation ID. A `nil` result shows "Couldn't reach <name>". Nearby
+        rows come from `presence` minus peers whose device ID (from the
+        router's session table, `session(forPeer:)`) already has a
+        `Contact`.
     *   **Connect by IP** (`AddDeviceView`): fields host and optional alias.
-        "Connect" calls `transport.connect(toHost:port:)` and waits up to
-        10 s for a `sessionOpened` whose `address` equals the host. On
-        success it creates (or updates) the `Contact` for that device ID
-        with `isRequest = false`, the alias and `lastKnownAddress = host`,
-        then opens `VerifyView`. On timeout it shows "No LanLink found at
+        "Connect" calls `MessageRouter.connect(toHost:)`. On success the
+        router has already created and pinned the `Contact` with
+        `lastKnownAddress = host`; the view sets the alias and opens
+        `VerifyView`. On a `nil` result it shows "No LanLink found at
         <host>".
     *   The in-memory `trustWarnings` set is replaced by
         `Contact.pendingPublicKey`; a contact with a pending key shows a
@@ -1649,13 +1760,18 @@ Phase 0):
     *   Opened by `/verify`, the banner, or automatically (as a sheet) when
         a `verifyCommit` arrives for the current contact; if the app is
         not frontmost, a notification "<name> wants to verify" opens it.
-    *   Runs `VerifySession` (item 5) over the live session (for a pending
-        key, over the quarantined new-key session, which `MessageRouter`
-        lets `verify*` payloads through). Shows the 4-emoji code large and
-        both peer IDs in monospace. On `failed(.mismatch)` it shows "Codes
+    *   Owns no verification state. "Verify" calls
+        `MessageRouter.startVerify(peerID:)` for the live session (for a
+        pending key, the quarantined new-key session; for a request, its
+        provisional session) and renders `router.verifications[peerID]` and
+        `router.codes[peerID]`. Shows the 4-emoji code large and both peer
+        IDs in monospace. On `failed(.mismatch)` it shows "Codes
         did not match — do not trust this key"; on `.timeout` "The other
         Mac did not respond"; on `.disconnected` "Not connected".
-    *   Normal contact: "Mark as verified" sets `trust = .verified`.
+    *   Normal contact: "Mark as verified" calls `router.markVerified`,
+        which sets `Contact.trust = .verified`.
+    *   Request: after a successful run, "Accept" calls
+        `router.acceptRequest(deviceID:)`.
     *   Pending key, after a successful run:
         *   **Accept new key**: pin `pendingPublicKey`, set
           `trust = .verified` (the user has just compared codes), clear the
@@ -1676,7 +1792,8 @@ Phase 0):
     | `LanLinkTests/HandshakeV2Tests.swift` | Both sides derive the same keys; two sessions differ; changing any hello byte changes keys; forged `peerID` fails `validate`; wrong static key fails `ready`; replayed old `hello` plus old sealed frames is rejected. |
     | `LanLinkTests/SealerTests.swift` | Round trip; reordered, repeated or skipped frames fail; counter exhaustion throws. |
     | `LanLinkTests/WireProtocolTests.swift` | Golden fixtures `LanLinkTests/Fixtures/wire-v2/hello.json`, `ready.json`, `message.json`, `roster.json`, `epochSync.json` decode; unknown `PacketType` and `PayloadKind` decode as `.unknown`; missing `isWhisper`/`sentAt` decode with defaults; `Capability.required(for:)` table. |
-    | `LanLinkTests/RouterKeyTests.swift` | Using a fake `SessionTransport`: first contact allowed; pinned key allowed; new key quarantined with one pending item; payloads dropped except `verify*`; a second new key within 24 h does not replace the pending one; Keep records the rejected key and closes later sessions; state survives a new `ModelContext`. |
+    | `LanLinkTests/RouterKeyTests.swift` | Using a fake `SessionTransport`: a stranger's message creates a request with a provisional key and no pin; a request's key change replaces the provisional key; `openChat`, `acceptRequest` and `connect(toHost:)` each pin; sending never uses an unpinned session; pinned key allowed; new key on a contact is quarantined with one pending item; payloads dropped except `verify*`; a second new key within 24 h does not replace the pending one; Keep records the rejected key and closes later sessions; state survives a new `ModelContext`. |
+    | `LanLinkTests/VerifyFlowTests.swift` | Router with two fake transports: `verify*` crosses a quarantined and a provisional session; the higher-peer-ID side starting first still completes; simultaneous `verifyCommit` resolves to the lower peer ID; the timeout fires after 60 s of injected time; both sides show the same code. |
     | `LanLinkTests/DuplicateTests.swift` | Repeated (conversationID, senderID, id) dropped and re-acked, never overwritten; same `id` from another sender dropped. |
     | `LanLinkTests/FileTransferTests.swift` | `FileDecision` for contact / request / quarantined / group size / already-have; assembler rejects oversize, out-of-order and stalled transfers; streamer stops on an early ack. |
     | `LanLinkTests/StoreTests.swift` | A `default.store` is moved to the backup folder and v2 opens empty; a corrupt v2 store yields the recovery path. |
@@ -1851,7 +1968,8 @@ Phase 0):
         the oldest request (or its oldest message) is deleted first.
     *   `MessageRouter`'s `FileApprover` returns `refuse` for requests (item
         11a); `RosterReducer` (Phase 3) rejects rosters from requests.
-    *   Accept: `isRequest = false`. Decline: delete the contact, its direct
+    *   Accept: `MessageRouter.acceptRequest(deviceID:)` (pins the
+        provisional key). Decline: delete the contact, its direct
         conversation and its messages.
     *   Tests: `LanLinkTests/RequestsTests.swift` covers the caps,
         truncation, refused files, Accept and Decline.
