@@ -1,5 +1,7 @@
 # Stage 9: Implementation Readiness Test (round 1): `docs/designs/lanlink-v2.md`
 
+> **Reused as round 1 of the 2026-11-29 "Implementation plan only" run.** The design text is unchanged since commit `264b9df`, so these findings still apply; no fresh reviewers were dispatched for this round.
+
 * **Target:** the DetailedRange, lines 1018–1711. Reviewers could read lines 1–1017 only to look up references.
 * **Context:** no GoldfishContext. Reviewers read the source under `LanLink/`, plus `project.yml` and `.gitignore`.
 * **Dispatch:** three reviewers ran directly and in parallel. Each started with a fresh context.
