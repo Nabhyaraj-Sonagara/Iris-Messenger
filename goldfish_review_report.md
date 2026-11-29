@@ -115,3 +115,76 @@ These are open Stage 8 scope items:
 | R2-B3: `xcodegen generate` fails in Phase 0 | The test target's sources are written as XcodeGen YAML. `LanLink/Services` and `LanLink/Commands` are marked `optional: true`. | item 1 |
 
 **Still open:** the round 2 Majors (R2-M1 to R2-M30) were not part of this pass. Their status is unchanged in `implementation_readiness_report.md`. R2-M5 (Connect by IP matching) is now resolved by `connect(toHost:)` and the `address` rule in item 10.
+
+---
+
+# Addendum: Stage 9 round 2 Majors (2026-11-29)
+
+**Status:** resolved. The author asked for all remaining Majors to be fixed. Every R2-M finding in `implementation_readiness_report.md` was applied to `docs/designs/lanlink-v2.md` and `design_draft.md`.
+
+## Author decisions
+
+The author chose the recommended option in each case.
+
+| Finding | Decision |
+| :--- | :--- |
+| R2-M4: Requests in Phase 0 | The Requests gate moves to Phase 0 (item 34 becomes item 22a). |
+| R2-M8: file approval race | The sender waits up to 10 s for a new `fileReply` (accept, refuse or alreadyHave) before sending any chunk. Refused files are never resent. |
+| R2-M7: verify alert in background | In-app only: Dock bounce, and the sheet is already open when you return. No `UserNotifications`. |
+| R2-M19: name in Bonjour | The name stays in the broadcast. §2 is corrected and the name is listed in Risks. |
+
+## Fixes by finding
+
+| ID | Fix (where) |
+| :--- | :--- |
+| M1 | Wiring diagram plus the `UIEventSink` protocol. The router holds `conversations` (unowned) and `ui` (weak). `AppModel` builds the graph (plan header; items 11a, 17, 19). |
+| M2 | Table of how each incoming payload kind is handled. New `sendLive` for typing, nudge, ack, `epochSync` and rooms, with no retry (plan header; item 11a). |
+| M3 | Phase 0–1 in-memory pending list: 10 s to send, 30 s to be acked, then `delivered` (item 11a; header table). |
+| M5 | `connect(toHost:)` together with the `address` rule (fixed with the Blockers). |
+| M6 | `AppModel` with phases starting, running and failed; `boot`, `retry`, `startFresh` and `createNewIdentity`. Boot runs from `.task`. No relaunch and no `assumeIsolated` (items 17 and 18). |
+| M9 | `sendFile` keeps today's checks and banner text. Upload progress is keyed on `fileProgress`. New `refused` status (items 15, 19, 20). |
+| M10 | `encodeBody` throws `.oversized` (item 8). |
+| M11 | `AppServices` is built only from protocols (`ChatActions`, `TrustActions`, `UpdateChecking`), so Commands compile in tests (item 43). |
+| M12 | `AppPaths` is injected. `AttachmentStore` becomes a struct. `StoreSetup` is injectable. `BundleToken` lets tests find bundled files. There is a seam for the IOKit fallback (items 4, 5, 13, 14). |
+| M13 | `@unchecked Sendable` for the queue-confined `SessionManager`, `NSLock` in `InMemoryKeyStore`, and a weak approver set once. Each existing warning has an owning item (items 1, 3, 11). |
+| M14 | The coverage script reads only the `LanLinkTests` target, using `jq`. The release job gets `permissions: contents: write` (items 29a, 30). |
+| M15 | The spike uses build numbers 1001 and 1002 (item 28). |
+| M16 | Full schema table: raw-string enums, type names, defaults, `caps: [String]`, when the direct conversation is created (item 15). |
+| M17 | Lamport numbers on every message from Phase 0. `Ordering` moves to Phase 0 as item 19a. |
+| M18 | Presence lists only reachable peers. Stored `isOnline` is removed and `unreachableSince` suppression is kept (item 16). |
+| M20 | `RosterRejection` enum with an order of checks. A new roster must name the sender as admin and include the local device (item 39). |
+| M21 | Room-scoped pins from the roster, `createRoom`, a room flag passed to `Capability.required`, and `AppDelegate` reaching services through `AppModel` (§9, items 8, 46). |
+| M22 | `CommandEffect` and `Sheet`. Availability table. Keyword matching (item 43). |
+| M23 | Phase file lists completed. Phase 2 lists `ConversationService`; Phases 3–6 list the view model, router, `ContentView` and `SidebarView` (items 35, 38, 44, 46, 48). |
+| M24 | `addMember` side effects defined. A bare `/room` has no time limit. The `blocked` clearing rule now matches §7 (§9, items 35, 38, 43, 46). |
+| M25 | The brief now governs phase order only, and the plan says the Technical Plan wins where they differ (plan header). |
+| M26 | The v1-key claim is narrowed to "if the signature allows (Q1)" (item 3). |
+| M27 | G6 is split: recovery is covered now; migration starts with V3, using a fixture store from v2.0.0 (items 14 and 30; Verification Plan). |
+| M28 | Redial every 30 s for both Bonjour-visible and IP-added contacts. Timing test added (§6; items 35, 37). |
+| M29 | "Delete" is now defined per item, and item 6 names where each `CryptoManager` piece goes. |
+| M30 | "Your ID" is defined once as the first 8 characters of the peer ID. Device IDs are never shown (plan header; item 15). |
+
+The cheap round-2 Nits were fixed along the way:
+* `HandshakeV2` types;
+* `fileComplete` URL versus stored name;
+* old `store(_ data:)` removed;
+* attachment deletion on Decline;
+* v1 attachments backed up;
+* `static let` / computed schema members;
+* explicit `ModelConfiguration(url:)`;
+* XcodeGen YAML;
+* vendored `emoji-test.txt` and the SHA-256 constant;
+* keychain, archive, export and `generate_appcast` flags;
+* pinned Xcode;
+* `yq` for the tag check;
+* matching test commands;
+* `directID`, `PeerConnection`, `ConversationService` and radar tests;
+* the CUJ-to-phase map;
+* the spike gate wording;
+* the 4096-byte UTF-8 cap;
+* nudges and typing from requests dropped;
+* the red `failed` glyph kept;
+* the composer's Room option deferred to Phase 5;
+* the `createGroup` error type.
+
+**Not re-reviewed yet.** A fresh Stage 9 run on the revised plan is the next check.
