@@ -307,8 +307,8 @@ AFTER
 | `HandshakeV2` | Builds and checks `hello` / `helloAck` / `ready`, and derives the session keys (§3). Pure functions, so it can be tested on its own. | network queue |
 | `Sealer` | Encrypts and decrypts payloads for one session, using a counter instead of random nonces. | network queue |
 | `PeerConnection` | One TCP connection: framing, handshake, sealed payloads. | network queue |
-| `SessionManager` | Transport only: Bonjour advertising and browsing, dialing, the set of live sessions, heartbeat and presence. Knows nothing about contacts, pins or the outbox. | network queue |
-| `MessageRouter` | Delivery policy: checks the session's key against the contact's pinned key, decides whether a payload goes now, waits in the outbox, or is blocked; sends and handles acks; streams files from disk. | main actor |
+| `SessionManager` | Transport: Bonjour advertising and browsing, dialing, the set of live sessions, heartbeat, presence, and file streaming and assembly (off the main thread, with today's per-chunk write pacing). Knows nothing about contacts, pins or the outbox; for each incoming `fileStart` it asks `MessageRouter` once whether to accept it (§6). | network queue |
+| `MessageRouter` | Delivery policy: checks the session's key against the contact's pinned key (quarantine), drops duplicates, decides whether a payload goes now, waits in the outbox, or is blocked; sends and handles acks; approves or refuses incoming files. Created in Phase 0 with an in-memory retry; the durable outbox is added in Phase 2. | main actor |
 | `Outbox` | SwiftData table of payloads waiting for a specific recipient. Survives quitting and restarting the app. | main actor |
 | `ConversationService` | Direct chats, groups and rooms. Applies roster changes, Lamport ordering and the Requests rule. Writes persistent conversations to SwiftData and rooms to `RoomStore`. | main actor |
 | `RoomStore` | Room conversations and messages, held only in memory. | main actor |
@@ -380,7 +380,9 @@ Rules that follow from this:
     `MessageRouter` then:
     *   keeps delivering to and accepting from any session that proves the
         **pinned** key, as normal;
-    *   accepts no payloads from the new-key session and sends nothing to it;
+    *   accepts no payloads from the new-key session and sends nothing to it,
+        except the `verifyCommit`, `verifyNonce` and `verifyReveal` payloads
+        of a `/verify` run, so the user can check the new key;
     *   records the new key as the contact's single pending key and shows a
         banner in that contact's chats: "<name> may have a new key. Run
         /verify to check.";
@@ -498,8 +500,8 @@ The outer frame stays the same: a 4-byte length, then JSON, at most 1 MiB.
 *   `WirePacket` gains `proto` (integer, `2` for this design), `caps` (list of
     strings), `staticKey` (`s.pub`, replacing today's `publicKey`) and
     `ephemeralKey` (`e.pub`), all sent only in `hello` / `helloAck`.
-    `senderMAC` is replaced by `peerID`. The device ID and name travel in
-    `ready`.
+    `senderMAC` is replaced by `peerID`. `senderName` is removed: the device
+    ID and name travel only in the sealed `ready`.
 *   `PacketType` decoding becomes tolerant: an unknown value decodes as
     `.unknown` and the packet is skipped, using the same pattern
     `PayloadKind` already uses.
@@ -509,9 +511,18 @@ The outer frame stays the same: a 4-byte length, then JSON, at most 1 MiB.
 *   A peer whose `proto` is lower than 2 is refused with no reply. A peer with
     a higher `proto` is accepted; features it offers are used only if they
     appear in both sides' `caps`.
-*   Capabilities in this design: `ack`, `groups`, `rooms`, `verify`. Every
-    payload kind added by this design requires one of them and is never sent
-    to a peer that lacks it. Such an outbox row waits with state
+*   Capabilities in this design: `ack`, `groups`, `rooms`, `verify`. A v2.0
+    build advertises all four. The capability a payload needs is decided by
+    a function of the whole payload, not its kind alone:
+    *   `roster` with `isRoom = true`, and `roomEnd`, need `rooms`;
+    *   any other `roster`, `epochSync`, `leave`, and any `message`,
+        `nudge`, `typing`, `fileStart` or `fileChunk` that carries a group
+        `conversationID`, need `groups`;
+    *   `ack` needs `ack`; the three `verify*` kinds need `verify`;
+    *   everything else needs no capability.
+
+    A payload is never sent to a peer that lacks its capability. Such an
+    outbox row waits with state
     `needsUpdate`, and the UI shows "<name> needs to update LanLink". Waiting
     rows are re-checked against the peer's latest caps on every
     `sessionOpened`.
@@ -525,7 +536,7 @@ New payload kinds inside the encryption:
 | `ready` | (handshake) | `transcript`, `deviceID`, `name` | Handshake confirmation; carries the encrypted identity (§3). |
 | `ack` | `ack` | `id` (the acknowledged message or file) | "I have stored this." Drives the delivered mark. |
 | `roster` | `groups` or `rooms` | `conversationID`, `epoch`, `title`, `adminID`, `isRoom`, `durationSeconds` (rooms only), `members: [{deviceID, publicKey, name}]` | Group or room membership, sent by its admin. |
-| `epochSync` | `groups` | `epochs: {conversationID: epoch}` | Sent on `sessionOpened` before group rows flush (§7). |
+| `epochSync` | `groups` | `epochs: [{conversationID, epoch}]` | Sent live (never through the outbox) on `sessionOpened`, before group rows flush (§7). |
 | `leave` | `groups` | `conversationID` | A member left; the admin removes them with a new roster. |
 | `roomEnd` | `rooms` | `conversationID` | The room's creator closed it. |
 | `verifyCommit` / `verifyNonce` / `verifyReveal` | `verify` | `commit` / `nonce` | The `/verify` exchange (§2). |
@@ -557,14 +568,19 @@ Contact                              Conversation
   capsRaw       last seen caps
   createdAt, lastSeenAt              OutboxItem
                                        id             unique UUID
-Message                                messageID      → Message.id
-  id            UUID                   recipientID    deviceID
+Message                                messageID      UUID? (→ Message.id)
+  id            UUID (not unique;      recipientID    deviceID
+                checked in code, §6)   conversationID UUID?
   conversationID                       payloadKind    message | nudge | file |
-  senderID      deviceID (incl. own)                  roster | epochSync
-  lamport       int                    createdAt, attempts
-  text, isWhisper, timestamp           state          waiting | needsUpdate |
+  senderID      deviceID (incl. own)                  roster | leave
+  lamport       int                    payload        Data (encoded
+  text, isWhisper, timestamp                          SecurePayload)
+  systemEvent   String? (system line)  createdAt, attempts
+  arrivedLate   Bool                   state          waiting | needsUpdate |
   status        queued | sent |                       blocked | sent | acked |
-                delivered | failed                    expired | cancelled
+                delivered | failed |                  expired | cancelled
+                receiving (incoming
+                file still arriving)
   attachmentName/File/Size
 ```
 
@@ -582,9 +598,13 @@ Message                                messageID      → Message.id
     For a group, the bubble shows "delivered to 3 of 4" in a tooltip when
     some rows are acked and others are still waiting or have expired.
 *   Rooms are **not** in this schema. They live in `RoomStore` only.
-*   **If the store cannot open**, or a v1 store is found, the app shows a
-    recovery screen with "Quit", "Reveal data folder" and "Start fresh (keeps
-    a backup copy)". It does not call `fatalError`.
+*   **A v1 store** (the unnamed default store from today's
+    `ModelContainer(for: Contact.self, Message.self)`) is moved to a backup
+    folder at launch without asking, and v2 starts empty in its own named
+    store (Non-Goals).
+*   **If the v2 store cannot open**, the app shows a recovery screen with
+    "Quit", "Reveal data folder" and "Start fresh (keeps a backup copy)". It
+    does not call `fatalError`.
 
 ### 6. Delivery: outbox and acks
 
@@ -618,13 +638,17 @@ send(message to conversation)
     Bonjour, and every 60 seconds at its last known address for contacts
     added by IP.
 *   **Files** in the outbox point to the sender's own copy in
-    `AttachmentStore` (the sender already keeps one). They are read from disk
-    in chunks of `FileTransferConfig.chunkSize` when sent, instead of being
-    held in memory as today. On the receiving side, chunks are appended to a
+    `AttachmentStore` (the sender already keeps one). `SessionManager` reads
+    them from disk in chunks of `FileTransferConfig.chunkSize` when sent,
+    pacing each chunk on the connection's write-complete callback as today,
+    instead of holding the file in memory. On the receiving side,
+    `SessionManager` asks `MessageRouter` once per `fileStart` whether to
+    accept it. The router answers *accept*, *refuse* (requests, non-contacts,
+    over the size limit) or *already have it*; for *already have it* the
+    router acks at once and the sender stops, so a resend after a lost ack
+    does not re-transfer the whole file. Accepted chunks are appended to a
     temporary file in the attachments folder and the file is moved into place
-    when the last chunk arrives. If the receiver already has the file when a
-    `fileStart` arrives, it acks at once and the sender stops, so a resend
-    after a lost ack does not re-transfer the whole file.
+    when the last chunk arrives.
 *   Group files: at most 25 MB, sent to one recipient at a time. One-to-one
     files keep the 100 MB limit.
 
@@ -672,12 +696,21 @@ send(message to conversation)
         the UI says so in the confirmation dialog.
     *   Applying a roster (on any member's Mac) cancels that Mac's outbox
         rows to members no longer listed.
-    *   On `sessionOpened`, before flushing group rows, the two sides send
-        `epochSync` with their epoch for each group they share. A group row
-        is sent only if the recipient is in the higher-epoch roster. The side
-        with the older epoch sends no group rows for that group until it
-        receives the newer roster over a session with the admin (rosters are
-        accepted only from the admin, so a member cannot forward one).
+    *   On `sessionOpened` with a peer that has the `groups` capability,
+        before flushing group rows, each side sends `epochSync` listing its
+        epoch for every group whose roster (on its own Mac) includes the
+        other. Each side waits at most 5 seconds for the other's `epochSync`;
+        on timeout it flushes using only its own roster. A group row is sent
+        only if the recipient is in the higher-epoch roster known to the
+        sender. If the peer reports a higher epoch, the sender pauses that
+        one group (other groups and direct chats flush normally) until it
+        receives the newer roster over a session with the admin; rosters are
+        accepted only from the admin, so a member cannot forward one. A
+        higher epoch claimed by a non-admin is unauthenticated, so the pause
+        is limited to that group and ends when the admin's roster arrives or
+        the admin confirms the current epoch is unchanged.
+    *   Peers without the `groups` capability are never sent `epochSync` and
+        hold no group rows (they are `needsUpdate`).
     *   So removal takes effect for each sender as soon as it holds or
         learns of the newer epoch.
 *   **Key changes.** If a member's key changes (§2), it becomes a pending key.
@@ -1017,21 +1050,53 @@ used in tests; the test dials the other instance directly.
 
 ## Detailed Implementation Plan
 
-Work is done in the phase order from the brief. Each phase ends with a
-release. Paths are relative to the repository root. "Delete" means the file's
-job moves to the file named.
+Work is done in the phase order set in the
+[brief](../../concepts_brief.md). Every phase ends with the code building,
+all tests passing, and the app usable. Phases 1 and later each end with a
+release; Phase 0 ends with a tagged internal build (no release pipeline exists
+yet). Paths are relative to the repository root. "Delete" means the file is
+removed and its responsibilities move to the file created in the same item.
+Signatures below use Swift syntax; they define names and types, not final
+code.
+
+**Where policy lives in each phase** (author's decision: a thin router from
+Phase 0):
+
+| Concern | Phase 0–1 | Phase 2 | Phase 3+ |
+| :--- | :--- | :--- | :--- |
+| Key pinning, pending keys, quarantine | `MessageRouter` | same | same |
+| Duplicate check and acks | `MessageRouter` | same | same |
+| Waiting for a session | `MessageRouter`, in memory, 10 s (today's behaviour) | `MessageRouter` + durable `OutboxItem` rows, 7 days | same |
+| Saving and showing messages, Requests rule | `ConversationService` (direct chats only) | same | + groups, rosters |
+| Message status | `ConversationService`, from send result (Phase 0–1) | from outbox rows | same |
+| File accept/refuse | `MessageRouter` answers `SessionManager` | same | same |
 
 ### Phase 0: Foundations
 
 #### 1. `project.yml` (Modify)
 *   **Type / Scope**: Build configuration (XcodeGen).
 *   **Proposed Changes**:
-    *   Add a `LanLinkTests` unit-test target (macOS, host app `LanLink`)
-        with sources `LanLinkTests/`.
-    *   Add `LanLinkTests/Fixtures` as test resources.
-    *   Set `MARKETING_VERSION: "2.0.0"`.
-    *   Add a scheme that runs the tests.
+    *   Add target `LanLinkTests` (type `bundle.unit-test`, platform macOS,
+        sources `LanLinkTests/`, resources `LanLinkTests/Fixtures/`), with
+        **no host application**, so tests never launch the app, bind port
+        42424 or touch the real Keychain. Test sources compile the app's
+        non-UI folders (`LanLink/Security`, `LanLink/Networking`,
+        `LanLink/Models`, `LanLink/Services`, `LanLink/Commands`,
+        `LanLink/Support`) directly.
+    *   Add scheme `LanLink` (in `schemes:`, because `.gitignore` excludes
+        `*.xcodeproj/`) with build target `LanLink`, test target
+        `LanLinkTests`, and `gatherCoverageData: true`.
+    *   App target dependencies: `- sdk: IOKit.framework`.
+    *   Base settings: `MARKETING_VERSION: "2.0.0"`,
+        `SWIFT_STRICT_CONCURRENCY: complete`,
+        `SWIFT_TREAT_WARNINGS_AS_ERRORS: YES` (both targets).
+    *   Configuration `Debug-FileKeyStore` is not added now; see item 3.
     *   Why: there are no tests today, and every later phase depends on them.
+        Strict concurrency is turned on now because the refactor in items
+        9–12 touches every cross-thread call; existing warnings (for example
+        `queue.async { self… }` on non-`Sendable` classes and
+        `MainActor.assumeIsolated` in `LanLinkApp.init`) are fixed in the
+        same items.
 
 #### 2. `LanLink/Resources/Info.plist` (Modify)
 *   **Type / Scope**: App metadata.
@@ -1044,307 +1109,578 @@ job moves to the file named.
 #### 3. `LanLink/Security/KeyStore.swift` (Create) and `LanLink/Security/KeychainStore.swift` (Delete)
 *   **Type / Scope**: Swift, key storage.
 *   **Proposed Changes**:
-    *   Add `protocol KeyStore { func load() -> KeyLoadResult; func save(_ key: Data) throws }`,
-        where `KeyLoadResult` is `.found(Data)`, `.notFound` or `.error(OSStatus or Error)`.
-    *   `KeychainKeyStore` keeps today's query (service `com.lanlink.identity`,
-        `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`). It maps
-        `errSecItemNotFound` to `.notFound` and every other failure to `.error`.
-    *   `FileKeyStore` writes `Application Support/LanLink/identity.key`
-        with POSIX mode 0600. It is used only if the Phase 1 spike fails.
-        A build setting `LANLINK_FILE_KEYSTORE` picks which store is used.
+    *   ```swift
+        enum KeyLoadResult { case found(Data), notFound, error(Error) }
+        protocol KeyStore: Sendable {
+            func load() -> KeyLoadResult
+            func save(_ key: Data) throws
+        }
+        ```
+        `KeyStoreError.keychain(OSStatus)` wraps Keychain status codes.
+    *   `KeychainKeyStore` keeps today's query exactly: service
+        `com.lanlink.identity`, account `curve25519.private-key`,
+        `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. It maps
+        `errSecItemNotFound` to `.notFound` and every other failure to
+        `.error(KeyStoreError.keychain(status))`. The v1 key is therefore
+        reused, so a v1 user keeps the same peer ID.
     *   `InMemoryKeyStore` is for tests.
-    *   Why: separates key storage from crypto, so tests can inject it and
-        the spike's fallback is a one-line switch.
+    *   `FileKeyStore` is **not** written in Phase 0. If the item 28 spike
+        shows the peer ID changes across a self-signed update, Phase 1 adds
+        `FileKeyStore` (writes `Application Support/LanLink/identity.key`,
+        POSIX mode 0600) and makes it the default in `LanLinkApp`; nothing
+        else changes, because callers only see `KeyStore`.
+    *   Why: separates key storage from crypto, so tests can inject it.
 
 #### 4. `LanLink/Security/Identity.swift` (Create) and `LanLink/Security/MACAddress.swift` (Delete)
 *   **Type / Scope**: Swift, device identity.
 *   **Proposed Changes**:
-    *   `struct Identity { let privateKey; let publicKey: Data; let peerID: String; let deviceID: String; let displayName: String }`.
-    *   `static func deviceID() -> String` reads `kIOPlatformUUIDKey` from the
-        `IOPlatformExpertDevice` registry entry with IOKit, then returns the
-        first 16 bytes of SHA-256 of `"LanLink-device|" + uuid` as hex. If
-        IOKit returns nothing, it falls back to a random UUID stored in
-        `UserDefaults` under `LanLink.deviceID` (Open Question Q3).
-    *   `project.yml` links `IOKit.framework`.
-    *   `static func load(from: KeyStore) throws -> Identity`:
-        *   `.notFound` → generate a key and save it; a save failure throws.
-        *   `.error` → throws `IdentityError.unreadable`.
-    *   `init(privateKey:deviceID:displayName:)` builds an `Identity` with an
-        injected device ID, for tests.
-    *   `static func fingerprint(_ publicKey: Data) -> String` returns
-        32 lowercase hex characters, from the first 16 bytes of SHA-256.
+    *   ```swift
+        struct Identity: Sendable {
+            let privateKey: Curve25519.KeyAgreement.PrivateKey
+            let publicKey: Data          // 32 bytes, raw
+            let peerID: String           // fingerprint(publicKey)
+            let deviceID: String
+            let displayName: String
+            init(privateKey: Curve25519.KeyAgreement.PrivateKey,
+                 deviceID: String, displayName: String)   // tests use this
+            static func load(from store: KeyStore) throws -> Identity
+            static func fingerprint(_ publicKey: Data) -> String
+            static func hardwareDeviceID() -> String
+        }
+        ```
+    *   `load(from:)`:
+        *   `.found(data)` → parse with
+            `Curve25519.KeyAgreement.PrivateKey(rawRepresentation:)`; if
+            parsing fails, throw `IdentityError.corrupt` (never regenerate
+            silently);
+        *   `.notFound` → generate a key and save it; a save failure throws
+            `IdentityError.unsaved`;
+        *   `.error` → throw `IdentityError.unreadable`.
+    *   `fingerprint(_:)` = first 16 bytes of SHA-256 of the raw public key,
+        as 32 lowercase hex characters.
+    *   `hardwareDeviceID()` reads `kIOPlatformUUIDKey` from the
+        `IOPlatformExpertDevice` registry entry with IOKit and returns the
+        first 16 bytes of SHA-256 of the UTF-8 string
+        `"LanLink-device|" + uuid`, as 32 lowercase hex characters. If IOKit
+        returns nothing (Open Question Q3), it uses a random UUID stored in
+        `UserDefaults` under `LanLink.deviceID`, hashed the same way, so the
+        device ID always has the same format.
     *   `displayName` comes from `Host.current().localizedName`, as today.
-    *   Why: Technical Plan §2. The MAC-reading code and `hashedID` are removed.
+    *   Why: Technical Plan §2. The MAC-reading code and `hashedID` are
+        removed.
 
-#### 5. `LanLink/Security/SafetyCode.swift` (Create)
-*   **Type / Scope**: Swift, pure state machine.
+#### 5. `LanLink/Security/SafetyCode.swift` (Create) and `LanLink/Security/SafetyCodeAlphabet.json` (Create)
+*   **Type / Scope**: Swift, pure state machine, plus a committed data file.
 *   **Proposed Changes**:
-    *   `static let alphabet: [String]` holds 256 distinct emoji, fixed
-        forever. They are chosen so no two look alike (no skin-tone or
-        gender variants), and the list is a test fixture.
-    *   `struct VerifySession` runs the commit-then-reveal exchange of
-        Technical Plan §2: states `idle → committed → nonceReceived →
-        revealed → done | failed`; produces `verifyCommit`, `verifyNonce` and
-        `verifyReveal` payloads; rejects a reveal that does not match the
-        commit; times out after 60 s.
-    *   `static func code(peerA:, peerB:, transcript:, nonceA:, nonceB:) -> [String]`
-        hashes sorted peer IDs ‖ transcript ‖ nonceA ‖ nonceB with SHA-256
-        and maps the first 4 bytes to emoji.
+    *   **Alphabet** (author's decision: a rule plus a committed fixture).
+        `SafetyCodeAlphabet.json` is a JSON array of exactly 256 strings.
+        It is generated once in Phase 0 by `scripts/make_alphabet.swift` and
+        committed; it must never change after v2.0.0, because changing it
+        changes every safety code. The rule:
+        1.  Start from the Unicode Emoji 13.0 `emoji-test.txt` list,
+            `fully-qualified` entries only.
+        2.  Keep only these groups: *Animals & Nature*, *Food & Drink*,
+            *Travel & Places*, *Activities*, *Objects*.
+        3.  Drop every entry that is a ZWJ sequence, has a skin-tone or
+            gender modifier, is a flag or keycap, or is more than one
+            code point apart from a trailing U+FE0F.
+        4.  Keep the list order of `emoji-test.txt` and take the first 256.
+    *   `SafetyCode.alphabet: [String]` loads the JSON from the app bundle
+        at first use; a count other than 256 is a fatal programming error
+        caught by tests.
+    *   ```swift
+        static func code(peerA: String, peerB: String, transcript: Data,
+                         nonceA: Data, nonceB: Data) -> [String]
+        ```
+        Input to SHA-256: the two peer IDs sorted, each as its 32 ASCII hex
+        bytes, joined with `0x7C` (`|`); then `transcript` (32 raw bytes);
+        then `nonceA` (32 raw bytes, the committer's); then `nonceB`
+        (32 raw bytes). The first 4 bytes of the hash index the alphabet.
+    *   `struct VerifySession` runs the exchange of Technical Plan §2:
+        *   Role: the side with the lower peer ID is the **committer**.
+        *   States: `idle → committed → nonceReceived → done` (committer) or
+            `idle → awaitingReveal → done` (other side); any side can end in
+            `failed(reason)` with reason `mismatch`, `timeout` or
+            `disconnected`.
+        *   A 60 s timer starts when the first `verify*` payload is sent or
+            received.
+        *   Methods: `start() -> SecurePayload?` (committer's
+            `verifyCommit`), `receive(_ payload: SecurePayload) ->
+            SecurePayload?` (the reply, if any), `code: [String]?` once
+            `done`.
+        *   A reveal whose SHA-256 does not equal the commit → `failed(.mismatch)`.
     *   Why: Technical Plan §2, CUJ 3.
 
 #### 6. `LanLink/Security/HandshakeV2.swift` (Create) and `LanLink/Security/CryptoManager.swift` (Delete)
-*   **Type / Scope**: Swift, crypto (CryptoKit only), pure.
+*   **Type / Scope**: Swift, crypto (CryptoKit only), pure. Namespace
+    `enum HandshakeV2`.
 *   **Proposed Changes**:
-    *   `struct HelloFields { proto, caps, peerID, staticKey, ephemeralKey }`.
-    *   `struct ReadyFields { transcript, deviceID, name }`, sent sealed.
-    *   `func validate(_ hello: HelloFields) -> Bool` checks that
-        `peerID == Identity.fingerprint(staticKey)` and that both keys
-        parse as Curve25519.
-    *   `func deriveKeys(local: Identity, localEphemeral: PrivateKey, remote: HelloFields, isInitiator: Bool, transcript: Data) throws -> SessionKeys`:
-        *   `dh1 = DH(e_I, e_R)`, `dh2 = DH(s_I, e_R)`, `dh3 = DH(e_I, s_R)`.
-            Each side computes these from its own role.
-        *   HKDF-SHA256 with ikm `dh1‖dh2‖dh3`, salt `transcript`, info
-            `"LanLink-v2 session"`, 64 bytes out.
-        *   I→R key = bytes 0–31, R→I key = bytes 32–63.
-    *   `func transcript(helloBytes: Data, helloAckBytes: Data) -> Data` =
-        SHA-256 of the two packets, using the exact JSON bytes each side
-        sent or received. It never re-encodes them.
+    *   ```swift
+        struct HelloFields: Codable, Sendable {
+            let proto: Int; let caps: [String]; let peerID: String
+            let staticKey: Data; let ephemeralKey: Data
+        }
+        struct ReadyFields: Codable, Sendable {
+            let transcript: Data; let deviceID: String; let name: String
+        }
+        struct SessionKeys: Sendable { let send: SymmetricKey; let recv: SymmetricKey }
+        static func validate(_ hello: HelloFields) -> Bool
+        static func transcript(helloBytes: Data, helloAckBytes: Data) -> Data
+        static func deriveKeys(local: Identity,
+                               localEphemeral: Curve25519.KeyAgreement.PrivateKey,
+                               remote: HelloFields, isInitiator: Bool,
+                               transcript: Data) throws -> SessionKeys
+        ```
+    *   `validate` checks `peerID == Identity.fingerprint(staticKey)` and
+        that both keys parse as Curve25519 public keys.
+    *   `transcript` = SHA-256(`helloBytes` ‖ `helloAckBytes`), always in
+        that order (initiator's packet first), over the exact JSON body
+        bytes each side sent or received. It never re-encodes them.
+    *   `deriveKeys`: `dh1 = DH(e_I, e_R)`, `dh2 = DH(s_I, e_R)`,
+        `dh3 = DH(e_I, s_R)`, each computed from the caller's role. The three
+        `SharedSecret` values are converted to bytes with `withUnsafeBytes`,
+        concatenated, and passed as input key material to
+        `HKDF<SHA256>.deriveKey(inputKeyMaterial:salt:info:outputByteCount:)`
+        with salt `transcript`, info `"LanLink-v2 session"`, 64 bytes. I→R
+        key = bytes 0–31, R→I key = bytes 32–63; `send`/`recv` are chosen by
+        `isInitiator`.
     *   The ephemeral private key goes out of scope after `deriveKeys`; it
         is never stored.
-    *   Why: Technical Plan §3 (the three-key-agreement handshake). Today's
-        static key exchange in `CryptoManager.sessionKeys` is removed.
+    *   Why: Technical Plan §3. Today's static key exchange in
+        `CryptoManager.sessionKeys` is removed; `CryptoManager.seal` and
+        `open` move to `Sealer`.
 
 #### 7. `LanLink/Security/Sealer.swift` (Create)
 *   **Type / Scope**: Swift, crypto.
 *   **Proposed Changes**:
-    *   `final class Sealer { init(send: SymmetricKey, recv: SymmetricKey) }`
-        keeps two `UInt64` counters starting at 0.
-    *   `seal(_:)` builds the nonce as 4 zero bytes + the 8-byte big-endian
-        send counter, then increments the counter. The output is ciphertext
-        ‖ tag (no nonce sent).
-    *   `open(_:)` uses the expected receive counter and throws on failure.
-        Any failure means the caller closes the connection.
+    *   ```swift
+        final class Sealer {
+            init(keys: SessionKeys)
+            func seal(_ plaintext: Data) throws -> Data
+            func open(_ ciphertext: Data) throws -> Data
+        }
+        enum SealerError: Error { case counterExhausted, authenticationFailed }
+        ```
+        Used only on the connection's queue (not `Sendable`).
+    *   Two `UInt64` counters start at 0. `seal` builds the nonce as 4 zero
+        bytes + the 8-byte big-endian send counter, then increments it. The
+        output is ciphertext ‖ tag (the nonce is not sent).
+    *   `open` uses the expected receive counter; any failure throws
+        `.authenticationFailed` and the caller closes the connection.
     *   If a counter would overflow, both calls throw `.counterExhausted`;
-        `PeerConnection` then closes the session and it reconnects.
+        `PeerConnection` closes, and `SessionManager` redials as for any
+        closed session.
     *   Why: Technical Plan §3 (nonces and replay within a session).
 
 #### 8. `LanLink/Networking/WireProtocol.swift` (Modify)
 *   **Type / Scope**: Swift, wire types.
 *   **Proposed Changes**:
     *   `PacketType` gains `.unknown` with a tolerant `init(from:)`, copied
-        from `PayloadKind`.
-    *   `WirePacket`:
-        *   `senderMAC` → `peerID`;
-        *   `publicKey` → `staticKey`;
-        *   adds `proto: Int?`, `caps: [String]?`, `ephemeralKey: Data?`.
+        from `PayloadKind.init(from:)` (same file).
+    *   `WirePacket`: `senderMAC` → `peerID`; `publicKey` → `staticKey`;
+        **remove `senderName`**; add `proto: Int?`, `caps: [String]?`,
+        `ephemeralKey: Data?`. Sealed packets carry `peerID` and
+        `ciphertext` only.
     *   `PayloadKind` adds `ready`, `ack`, `roster`, `epochSync`, `leave`,
         `roomEnd`, `verifyCommit`, `verifyNonce`, `verifyReveal`.
-    *   `SecurePayload` adds optional `conversationID: UUID?`,
-        `lamport: Int?`, `transcript: Data?`, `deviceID: String?`,
-        `name: String?`, `roster: RosterPayload?`,
-        `epochs: [UUID: Int]?`, `commit: Data?`, `nonce: Data?`.
-        Existing required fields (`isWhisper`, `sentAt`) get defaults when
-        missing, so every field is effectively optional on decode.
-    *   `struct RosterPayload { epoch, title, adminID, isRoom, durationSeconds: Int?, members: [RosterMember(deviceID, publicKey, name)] }`.
-    *   `enum Capability: String { ack, groups, rooms, verify }`, plus a
-        table mapping each new `PayloadKind` to its required capability.
+    *   `SecurePayload`: `kind` and `id` stay required. Every other field is
+        decoded with `decodeIfPresent`; `isWhisper` defaults to `false` and
+        `sentAt` to `0` when absent. New optional fields:
+        `conversationID: UUID?`, `lamport: Int?`, `epoch: Int?`,
+        `transcript: Data?`, `deviceID: String?`, `name: String?`,
+        `roster: RosterPayload?`, `epochs: [EpochEntry]?`, `commit: Data?`,
+        `nonce: Data?`.
+    *   `struct EpochEntry: Codable { let conversationID: UUID; let epoch: Int }`
+        (an array, so the JSON is an array of objects).
+    *   `struct RosterPayload: Codable { let epoch: Int; let title: String;
+        let adminID: String; let isRoom: Bool; let durationSeconds: Int?;
+        let members: [RosterMember] }` and `struct RosterMember: Codable {
+        let deviceID: String; let publicKey: Data; let name: String }`.
+    *   `enum Capability: String, CaseIterable { case ack, groups, rooms, verify }`;
+        `static let advertised = Capability.allCases`;
+        `static func required(for payload: SecurePayload) -> Capability?`
+        implements the rule in Technical Plan §4.
+    *   `FrameCodec.frame(_:)` becomes `frame(body: Data) -> Data` plus
+        `encodeBody(_ packet: WirePacket) throws -> Data`, so `PeerConnection`
+        can keep the exact body bytes it sent.
     *   `static let protocolVersion = 2`.
-    *   `FileTransferConfig` adds `groupMaxFileBytes = 25 MB`.
+    *   `FileTransferConfig` adds `groupMaxFileBytes = 25 * 1024 * 1024`.
     *   Why: Technical Plan §4.
 
 #### 9. `LanLink/Networking/PeerConnection.swift` (Modify)
 *   **Type / Scope**: Swift, one TCP session.
 *   **Proposed Changes**:
-    *   Takes an `Identity` and makes an ephemeral key per connection.
-    *   Sends `hello` / `helloAck` with all `HelloFields`, keeping the
-        exact sent and received bytes for the transcript.
-    *   Rejects a `proto` below 2, a failed `validate`, or a `peerID` equal
-        to its own; after `ready`, rejects a `deviceID` equal to its own
-        (replaces the MAC loopback check at line 236).
-    *   After deriving keys, it sends sealed `ready` (transcript, device ID,
-        name) and accepts nothing else until the peer's `ready` matches the
-        transcript. Exposes `remoteDeviceID` and `remoteName` from it.
+    *   `init(connection: NWConnection, direction: Direction, identity: Identity, queue: DispatchQueue)`.
+        A fresh ephemeral key is made per connection.
+    *   Delegate (all called on the connection's queue):
+        ```swift
+        protocol PeerConnectionDelegate: AnyObject {
+            func peerConnection(_ c: PeerConnection, didBecomeReady peerID: String,
+                                deviceID: String, name: String,
+                                publicKey: Data, caps: [String])
+            func peerConnection(_ c: PeerConnection, didReceive payload: SecurePayload)
+            func peerConnection(_ c: PeerConnection, didMeasureRoundTrip rtt: TimeInterval)
+            func peerConnectionDidClose(_ c: PeerConnection)
+        }
+        ```
+    *   Sends `hello` / `helloAck`, keeping the exact body bytes it sent
+        (`FrameCodec.encodeBody`) and the exact body bytes it received
+        (`receiveFrame` hands the raw body to `handle` before decoding).
+    *   Rejects (closes) on: `proto` below 2; failed `validate`; a `peerID`
+        equal to its own (replaces the MAC loopback check in `handle(_:)`);
+        on an outbound dial with an expected peer ID, a different `peerID`.
+    *   After deriving keys it sends sealed `ready` (`ReadyFields`) and
+        accepts nothing else until the peer's `ready` opens and its
+        `transcript` matches; otherwise it closes. A `ready` whose
+        `deviceID` equals its own also closes. The existing 10 s handshake
+        timeout covers everything up to the received `ready`.
     *   A sealed payload that opens but fails to decode is skipped and
-        logged; the session stays open (today it closes,
-        `PeerConnection.swift:269-273`).
-    *   Exposes `remoteCaps` and `remotePublicKey`.
-    *   `.unknown` packet types are skipped.
+        logged; the session stays open (today it closes in `handle(_:)`).
+        `.unknown` packet types and payload kinds are skipped.
+    *   Keeps `send(_:whenProcessed:)` for paced sends (used by file
+        streaming, item 12).
     *   Encryption goes through `Sealer`.
     *   Why: Technical Plan §3–4.
 
 #### 10. `LanLink/Networking/NetworkEvent.swift` (Create)
 *   **Type / Scope**: Swift enum.
 *   **Proposed Changes**:
-    *   `enum NetworkEvent` with exactly the cases listed in Technical
-        Plan §1: `presence`, `sessionOpened(peerID, deviceID, name, publicKey, caps, address)`,
-        `sessionClosed(peerID)`, `payload(peerID, SecurePayload)`,
-        `fileProgress`, `fileComplete(peerID, id, url)`, `fileFailed`.
-        Acks arrive as `payload` with kind `ack`.
-    *   Delivered on the main actor through `AsyncStream`; its single
-        consumer is `MessageRouter`.
+    *   ```swift
+        enum NetworkEvent: Sendable {
+            case presence([PeerPresence])
+            case sessionOpened(peerID: String, deviceID: String, name: String,
+                               publicKey: Data, caps: [String], address: String?)
+            case sessionClosed(peerID: String)
+            case payload(peerID: String, SecurePayload)
+            case fileProgress(id: UUID, fraction: Double)
+            case fileComplete(peerID: String, id: UUID, url: URL)
+            case fileFailed(id: UUID)
+        }
+        ```
+        `address` is the remote host as a string (`"192.168.1.20"`), or
+        `nil` for Bonjour endpoints without a resolved host. Acks arrive as
+        `payload` with kind `ack`.
+    *   Delivered on the main actor through `AsyncStream<NetworkEvent>`. Its
+        single consumer is `MessageRouter` (item 11a), which passes results
+        on to `ConversationService` and the view model.
     *   Why: replaces the nine callback closures (Technical Plan §1).
 
 #### 11. `LanLink/Networking/NetworkManager.swift` → `LanLink/Networking/SessionManager.swift` (Rename + Modify)
-*   **Type / Scope**: Swift, discovery and sessions.
+*   **Type / Scope**: Swift, discovery, sessions and file transfer.
 *   **Proposed Changes**:
     *   Renamed with `git mv` so history is kept.
-    *   `init(identity: Identity, port: UInt16 = 42424, advertise: Bool = true)`.
-        Port 0 and `advertise: false` are used in tests.
+    *   ```swift
+        protocol SessionTransport: AnyObject, Sendable {
+            var events: AsyncStream<NetworkEvent> { get }
+            func send(_ payload: SecurePayload, toPeer peerID: String) async -> Bool
+            func caps(of peerID: String) async -> [String]?
+            func dial(peerID: String) async
+            func connect(toHost host: String, port: UInt16) async
+            func sendFile(at url: URL, id: UUID, name: String, toPeer peerID: String,
+                          payloadTemplate: SecurePayload) async -> Bool
+            func close(peerID: String) async
+            var fileApprover: FileApprover? { get set }
+        }
+        final class SessionManager: SessionTransport {
+            init(identity: Identity, port: UInt16 = 42424,
+                 advertise: Bool = true, browse: Bool = true)
+            func start() async throws     // returns once the listener is ready
+            func stop() async
+            var boundPort: UInt16 { get async }
+        }
+        ```
+        All state stays on the existing serial `queue`; the `async`
+        methods hop onto it with a continuation, so callers on the main actor
+        never block. `send` returns `false` if there is no ready session.
+        `MessageRouter` depends on `SessionTransport`, so tests use a fake.
+    *   Tests construct it with `port: 0, advertise: false, browse: false`
+        and dial `boundPort` on `127.0.0.1`. Today's fallback to an
+        ephemeral port when 42424 is taken (`startListener`) is kept for
+        the app.
     *   TXT record: `id`, `name`, `proto`. The `mac` and `pk` entries are
-        removed.
+        removed. `bonjourName()` becomes `"<displayName>-<first 4 hex of
+        peerID>"`.
     *   Transport only: every dictionary is keyed by peer ID, and it knows
-        nothing about contacts, pins or the outbox. It emits `sessionOpened`
-        for every completed handshake; `MessageRouter` decides what to do
-        with it.
-    *   The dial filter and tie-break (`NetworkManager.swift:345` and
-        `:671` today) compare peer IDs.
-    *   Removed and moved to other files:
-        *   the outbox and `sendTimeout` → `MessageRouter`;
-        *   file streaming and assembly → `FileTransfer.swift`.
-    *   Keeps the heartbeat (5 s ping, 15 s stale).
-    *   `PeerPresence` gains a `state` field: `.connected`, `.visible` or
-        `.recent(Date)`.
-    *   Public API: `start()`, `stop()`, `events: AsyncStream<NetworkEvent>`,
-        `send(_ payload:, toPeer peerID:) -> Bool` (false if there is no
-        ready session), `caps(of peerID:)`, `connect(toHost:port:)` (port
-        defaults to 42424), `dial(peerID:)` for a visible peer.
+        nothing about contacts, pins or the outbox.
+    *   The dial filter (`handleBrowseResults`) and duplicate-session
+        tie-break (`peerConnection(_:didEstablishSessionWith:…)`) compare
+        peer IDs.
+    *   Today's 10 s in-memory outbox (`outbox`, `sendTimeout`,
+        `flushOutbox`) is removed from here; the same retry moves into
+        `MessageRouter` (item 11a).
+    *   **File transfer stays here** (author's decision), in
+        `FileTransfer.swift` (item 12): `sendFile` streams from disk with
+        per-chunk pacing; incoming `fileStart` payloads are handed to
+        `fileApprover` before any chunk is buffered.
+    *   Presence: keeps the heartbeat (5 s ping, 15 s stale) and the
+        `unreachableSince` suppression. `PeerPresence` gains
+        `state: PresenceState` (`.connected` or `.visible`); the
+        "recently seen" ring is computed by the radar from
+        `Contact.lastSeenAt` and an in-memory last-seen map in
+        `MessageRouter`, not here.
     *   Why: Technical Plan §1.
 
+#### 11a. `LanLink/Networking/MessageRouter.swift` (Create; Phase 0 part)
+*   **Type / Scope**: Swift, `@MainActor final class`.
+*   **Proposed Changes** (author's decision: thin router in Phase 0, outbox
+    added in Phase 2, item 35):
+    *   `init(transport: SessionTransport, context: ModelContext, identity: Identity)`;
+        sets itself as `transport.fileApprover`; consumes
+        `transport.events` in a single `Task`.
+    *   **On `sessionOpened`**, looks up `Contact` by `deviceID`:
+        *   no contact → allow the session (a stranger; a request `Contact`
+            is created only when its first message arrives, §8);
+        *   `publicKey` equals the pin → allow;
+        *   key is in `rejectedKeys` → `transport.close(peerID:)`;
+        *   otherwise → **quarantine**: record the pending key per Technical
+            Plan §2 (one per contact; replaced only after 24 h or when the
+            pinned key reconnects), post `pendingKeyChanged` to the UI.
+    *   **On `payload`** from a quarantined session: drop it, except
+        `verifyCommit`, `verifyNonce` and `verifyReveal`, which go to the
+        active `VerifySession` for that contact. From an allowed session:
+        *   `ack` → mark delivered (Phase 0–1: on the in-memory entry;
+            Phase 2: the `OutboxItem`). Ignored unless it comes from the
+            row's recipient.
+        *   `message`, `nudge`, `typing`, file `ack` and the others →
+            duplicate check first: if a `Message` with the same
+            (conversationID, senderID, id) exists, drop it and re-ack (if
+            the peer has `ack`); if the `id` exists under another sender or
+            conversation, drop it. Otherwise pass it to
+            `ConversationService.receive(_:from:)`, which saves it and
+            applies the Requests rule; after a successful save the router
+            sends `ack` if the peer has the `ack` capability. Requests are
+            acked too, so the sender's queue empties.
+    *   **Sending** (`send(_ payload:, to deviceID:) async -> Bool`):
+        only over a session whose key is the pinned key and whose caps
+        include `Capability.required(for:)`. In Phase 0–1, if there is no
+        such session, it dials (`transport.dial` / `connect`) and retries
+        every second for up to 10 seconds (today's behaviour), then reports
+        failure.
+    *   **File approval** (`FileApprover`):
+        ```swift
+        protocol FileApprover: AnyObject, Sendable {
+            func decide(fileStart: SecurePayload, from peerID: String) async -> FileDecision
+        }
+        enum FileDecision: Sendable { case accept(maxBytes: Int), refuse, alreadyHave }
+        ```
+        `refuse` for requests, non-contacts and quarantined sessions;
+        `alreadyHave` when a `Message` with that `id` already has an
+        `attachmentFile` (the router then sends `ack` for it);
+        otherwise `accept(maxBytes:)` = `groupMaxFileBytes` if the
+        `fileStart` has a group `conversationID`, else `maxFileBytes`.
+    *   Keeps the in-memory last-seen map for non-contacts (radar).
+    *   Why: one owner for pin, quarantine, dedupe and ack policy from the
+        first phase.
+
 #### 12. `LanLink/Networking/FileTransfer.swift` (Create)
-*   **Type / Scope**: Swift.
+*   **Type / Scope**: Swift, used by `SessionManager` on its queue.
 *   **Proposed Changes**:
-    *   `FileStreamer` reads a file URL from `AttachmentStore` in
-        `FileTransferConfig.chunkSize` chunks with `FileHandle` and sends
-        `fileStart` + `fileChunk`. It stops if the receiver acks at
-        `fileStart` (file already held).
-        The whole file is never held in memory.
-    *   `FileAssembler`:
-        *   appends each chunk to `Attachments/.incoming/<id>.part`;
-        *   checks chunk order, the declared size and
-          `FileTransferConfig.stallTimeout`;
-        *   on `fileStart` for a file it already holds, acks immediately;
-        *   moves the file into place on completion and deletes the part
-          file on failure.
+    *   `final class FileStreamer` reads the file with `FileHandle` in
+        `FileTransferConfig.chunkSize` chunks and sends `fileStart`, then
+        each `fileChunk` only after the previous one's
+        `PeerConnection.send(_:whenProcessed:)` callback reports success
+        (today's pacing in `sendChunk`). After `fileStart` it streams at once;
+        if an `ack` for the transfer `id` arrives before the last chunk, it
+        stops and reports success.
+    *   `final class FileAssembler`:
+        *   reuses today's checks from `handleFileStart` and
+            `handleFileChunk` (declared size within the approved
+            `maxBytes`, chunk count, in-order index, total size);
+        *   appends to `AttachmentStore.beginIncoming(id:)`'s file;
+        *   reuses the stall sweep (`FileTransferConfig.stallTimeout`) and
+            the reap-on-close logic from `peerConnectionDidClose`;
+        *   on completion calls `AttachmentStore.finishIncoming` and emits
+            `fileComplete`; on failure calls `discardIncoming` and emits
+            `fileFailed`.
     *   Why: Technical Plan §6. Lowers memory use from up to 100 MB per
-        transfer to one chunk.
+        transfer to one chunk, and keeps file bytes off the main actor.
 
 #### 13. `LanLink/Support/AttachmentStore.swift` (Modify)
 *   **Type / Scope**: Swift.
 *   **Proposed Changes**:
-    *   Add `incomingDirectory`, `beginIncoming(id:)`, `append(_:to:)`,
-        `finishIncoming(id:name:) -> String` and `discardIncoming(id:)`.
-    *   At launch, delete leftover `.part` files.
-    *   Add `store(copying url:)`, which copies the file instead of reading
-        it into memory first.
+    *   ```swift
+        static var incomingDirectory: URL          // Attachments/.incoming
+        static func beginIncoming(id: UUID) throws -> FileHandle
+        static func finishIncoming(id: UUID, name: String) throws -> String
+        static func discardIncoming(id: UUID)
+        static func removeLeftoverIncoming()       // called once at launch
+        static func store(copying url: URL, preferredName: String, id: UUID) throws -> String
+        ```
+    *   Part files are named `<id>.part`; final names reuse `sanitized(_:)`
+        and today's `<first 8 of id>-<name>` pattern.
+    *   `store(copying:)` copies with `FileManager.copyItem`; the caller
+        wraps it in `startAccessingSecurityScopedResource()` as today's
+        `sendFile` does.
     *   Why: supports `FileAssembler` and `FileStreamer`.
 
 #### 14. `LanLink/Models/Schema.swift` (Create)
 *   **Type / Scope**: SwiftData.
 *   **Proposed Changes**:
-    *   `enum SchemaV2: VersionedSchema` holds `Contact`, `Message`,
-        `Conversation` and `OutboxItem`. It is the first versioned schema.
-    *   `enum LanLinkMigrationPlan: SchemaMigrationPlan` lists `SchemaV2`
-        with no stages yet; V2 → V3 will be the first stage.
-    *   At launch, a v1 store (no schema version) is detected and moved to
-        `LanLink/backup-<date>/` before the container opens. There is no v1
-        migration (Non-Goals).
+    *   `enum SchemaV2: VersionedSchema` (`versionIdentifier = Schema.Version(2, 0, 0)`)
+        lists `Contact`, `Message`, `Conversation`, `OutboxItem`.
+    *   `enum LanLinkMigrationPlan: SchemaMigrationPlan` with
+        `schemas = [SchemaV2.self]` and `stages = []`.
+    *   The v2 store is a named configuration:
+        `ModelConfiguration("LanLink-v2", schema: Schema(versionedSchema: SchemaV2.self))`,
+        stored at `Application Support/LanLink-v2.store`.
+    *   **v1 detection**: at launch, before opening the container, if
+        `Application Support/default.store` exists (today's unnamed default
+        store), move it and its `-wal`/`-shm` files to
+        `Application Support/LanLink/backup-<yyyyMMdd-HHmmss>/`. No dialog;
+        Non-Goals explain why.
     *   Why: Goal G6.
 
 #### 15. `LanLink/Models/Contact.swift`, `LanLink/Models/Message.swift` (Modify) and `LanLink/Models/Conversation.swift`, `LanLink/Models/OutboxItem.swift` (Create)
 *   **Type / Scope**: SwiftData models.
-*   **Proposed Changes**: The fields listed in Technical Plan §5.
-    *   `Conversation.directID(_ a:, _ b:) -> UUID` builds a UUID from the
-        first 16 bytes of SHA-256 of the two sorted **device IDs**.
-    *   `Message.status` is computed from the message's outbox rows by
-        `ConversationService` and stored for fast queries.
-    *   `Contact` is unique on `deviceID`. `Contact.displayName` falls back to
-        the first 8 characters of the device ID, not the MAC.
-    *   `Message.senderID` always holds a device ID, including this Mac's
-        own; `isFromMe` is computed.
+*   **Proposed Changes**: the fields listed in Technical Plan §5, plus:
+    *   `Contact`: `@Attribute(.unique) deviceID`. `displayName` falls back
+        to the first 8 characters of the device ID. The
+        `Contact.messages` relationship and `Message.contact` are removed;
+        messages belong to a `Conversation` by `conversationID`, and
+        deleting a contact (declining a request) deletes its direct
+        conversation's messages explicitly in `ConversationService`.
+    *   `Message.id` is **not** `@Attribute(.unique)`; duplicates are
+        handled in `MessageRouter` (item 11a), never by upsert.
+    *   `Message.senderID` always holds a device ID. There is no stored or
+        computed `isFromMe` on the model; views compare `senderID` with
+        `LanLinkViewModel.localDeviceID`.
+    *   `Message.status: MessageStatus` with
+        `queued | sent | delivered | failed | receiving`. `receiving` is set
+        on an incoming file's message from `fileStart` until
+        `fileComplete`; a `fileFailed` sets `failed`.
+    *   `Message.systemEvent: String?` (system lines, Phase 3) and
+        `Message.arrivedLate: Bool` (Phase 3) exist from V2 so no V3
+        migration is needed for groups.
+    *   `OutboxItem` (used from Phase 2) has
+        `payload: Data` (the encoded `SecurePayload`), so rows without a
+        `Message` (`roster`, `leave`, `nudge`) can be rebuilt after a
+        relaunch.
+    *   `Conversation.directID(_ a: String, _ b: String) -> UUID`: the two
+        device IDs sorted, as ASCII, joined with `|`, hashed with SHA-256;
+        the first 16 bytes form the UUID (version nibble set to 4, variant
+        bits to RFC 4122).
     *   Why: Technical Plan §5.
 
 #### 16. `LanLink/Models/PeerPresence.swift` (Modify)
 *   **Type / Scope**: Swift.
-*   **Proposed Changes**: `mac` → `peerID`. Add `state` (see item 11).
-    `signalLevel` is unchanged.
+*   **Proposed Changes**: `mac` → `peerID`; add `name`, `state:
+    PresenceState`. `isOnline` stays as `state == .connected || state ==
+    .visible` (it drives `signalLevel` and `StatusDot`); `signalLevel` is
+    unchanged.
 
 #### 17. `LanLink/App/LanLinkApp.swift` (Modify)
 *   **Type / Scope**: SwiftUI app.
 *   **Proposed Changes**:
-    *   Create the container with
-        `ModelContainer(for: SchemaV2.self, migrationPlan: LanLinkMigrationPlan.self)`.
-    *   On failure, show `RecoveryView(kind: .store)` instead of
-        `fatalError`.
-    *   `Identity.load` failure shows `RecoveryView(kind: .identity)`.
+    *   Startup order: `AttachmentStore.removeLeftoverIncoming()`; v1 store
+        move (item 14); `ModelContainer(for: Schema(versionedSchema:
+        SchemaV2.self), migrationPlan: LanLinkMigrationPlan.self,
+        configurations: [config])`; `Identity.load(from:
+        KeychainKeyStore())`; then build `SessionManager`, `MessageRouter`,
+        `ConversationService` and `LanLinkViewModel`.
+    *   Container failure → `RecoveryView(kind: .store)`; identity failure →
+        `RecoveryView(kind: .identity)`. Neither calls `fatalError`.
+    *   Add `@NSApplicationDelegateAdaptor(AppDelegate.self)` (new
+        `LanLink/App/AppDelegate.swift`), used by Phase 5 for room end on
+        quit.
     *   The menu bar shows "your ID" (first 8 characters of the peer ID)
         instead of the MAC.
     *   Why: Goals G3, G6.
 
-#### 18. `LanLink/Views/RecoveryView.swift` (Create)
-*   **Type / Scope**: SwiftUI.
+#### 18. `LanLink/Views/RecoveryView.swift` (Create) and `LanLink/App/AppDelegate.swift` (Create)
+*   **Type / Scope**: SwiftUI; AppKit delegate.
 *   **Proposed Changes**:
-    *   Store failure: buttons Quit, Reveal data folder, and Start fresh.
-        Start fresh moves the store to `LanLink/backup-<date>/` first.
+    *   Store failure: buttons Quit, Reveal data folder
+        (`NSWorkspace.activateFileViewerSelecting`), and Start fresh. Start
+        fresh moves the v2 store to `LanLink/backup-<yyyyMMdd-HHmmss>/`
+        first, then relaunches.
     *   Identity failure: buttons Retry and Create a new identity. The
-        second asks for confirmation and warns that contacts will see a
-        new ID.
+        second asks for confirmation and warns: "Your contacts will see a
+        key-change warning for this Mac and must verify you again."
+    *   `AppDelegate` is empty in Phase 0 apart from conformance.
 
-#### 19. `LanLink/ViewModels/LanLinkViewModel.swift` (Modify)
+#### 19. `LanLink/Services/ConversationService.swift` (Create; Phase 0 part) and `LanLink/ViewModels/LanLinkViewModel.swift` (Modify)
 *   **Type / Scope**: Swift, main actor.
 *   **Proposed Changes**:
-    *   Becomes a thin layer over `ConversationService`.
-    *   `selectedMAC` → `selectedConversationID: UUID?`.
-    *   Keeps the UI-only state: unread counts, typing, nudge, errors,
-        drafts.
-    *   Receive and send logic moves to `ConversationService` (Phase 2–3).
-    *   In Phase 0 it holds only the peer ID renames and the
-        `NetworkEvent` loop.
+    *   `ConversationService` is created in Phase 0 for direct chats, so
+        receive and send logic is written once (groups are added in
+        item 38):
+        *   `receive(_ payload: SecurePayload, from deviceID: String) -> Bool`
+            saves a `Message` in the direct conversation, creates a request
+            `Contact` for a stranger (§8, Phase 1 adds the caps), and returns
+            whether it was saved (the router acks only then);
+        *   `send(text:whisper:to deviceID:)`, `sendFile(url:to:)`,
+            `sendNudge(to:)` write the `Message` (status `queued`) and hand
+            the payload to `MessageRouter.send`; the result sets `sent` or
+            `failed` (Phase 0–1);
+        *   `fileProgress`, `fileComplete` and `fileFailed` update the
+            matching `Message`.
+    *   `LanLinkViewModel` keeps only UI state: `selectedConversationID:
+        UUID?`, unread counts, typing, active nudge, errors, drafts,
+        `localDeviceID`, pending-key banners. All receive and send code
+        moves to `ConversationService`.
 
-#### 20. `LanLink/Views/ContentView.swift`, `ChatView.swift`, `SidebarView.swift`, `AddDeviceView.swift` (Modify)
+#### 20. `LanLink/Views/ContentView.swift`, `LanLink/Views/ChatView.swift`, `LanLink/Views/SidebarView.swift`, `LanLink/Views/AddDeviceView.swift`, `LanLink/Views/MessageBubbleView.swift` (Modify)
 *   **Type / Scope**: SwiftUI.
 *   **Proposed Changes**:
     *   Replace every MAC use with the device ID (contacts) or the
         conversation ID (chats).
-    *   `ChatView(conversationID:)` queries `Message.conversationID`.
-    *   The sidebar footer shows "your ID", not the MAC.
-    *   `AddDeviceView` becomes "Connect by IP": a host field only. After
-        the handshake, it opens `VerifyView`.
+    *   `ChatView(conversationID:)` queries `Message.conversationID`, sorted
+        by `timestamp` in Phase 0–2 and by `Ordering.sorted` from Phase 3.
+    *   The sidebar footer shows "your ID".
+    *   `MessageBubbleView` maps the new `MessageStatus` in Phase 0:
+        `queued` → `clock`, `sent` → `checkmark`, `delivered` →
+        `checkmark.circle.fill`, `failed` → `exclamationmark.circle`,
+        `receiving` → today's progress card. Item 36 only adds the group
+        tooltip.
+    *   **Connect by IP** (`AddDeviceView`): fields host and optional alias.
+        "Connect" calls `transport.connect(toHost:port:)` and waits up to
+        10 s for a `sessionOpened` whose `address` equals the host. On
+        success it creates (or updates) the `Contact` for that device ID
+        with `isRequest = false`, the alias and `lastKnownAddress = host`,
+        then opens `VerifyView`. On timeout it shows "No LanLink found at
+        <host>".
     *   The in-memory `trustWarnings` set is replaced by
-        `Contact.pendingPublicKey`. A contact with a pending key shows a
+        `Contact.pendingPublicKey`; a contact with a pending key shows a
         persistent banner in its chats with "Verify" (opens item 21).
 
 #### 21. `LanLink/Views/VerifyView.swift` (Create)
 *   **Type / Scope**: SwiftUI sheet.
 *   **Proposed Changes**:
-    *   Runs `VerifySession` (item 5) over the live session and shows the
-        4-emoji code large, both peer IDs in monospace, and "Mark as
-        verified" (sets `trust = .verified`). Shows "not connected" if there
-        is no live session.
-    *   For a contact with a pending key it verifies over the new-key
-        session, and offers two buttons:
+    *   Opened by `/verify`, the banner, or automatically (as a sheet) when
+        a `verifyCommit` arrives for the current contact; if the app is
+        not frontmost, a notification "<name> wants to verify" opens it.
+    *   Runs `VerifySession` (item 5) over the live session (for a pending
+        key, over the quarantined new-key session, which `MessageRouter`
+        lets `verify*` payloads through). Shows the 4-emoji code large and
+        both peer IDs in monospace. On `failed(.mismatch)` it shows "Codes
+        did not match — do not trust this key"; on `.timeout` "The other
+        Mac did not respond"; on `.disconnected` "Not connected".
+    *   Normal contact: "Mark as verified" sets `trust = .verified`.
+    *   Pending key, after a successful run:
         *   **Accept new key**: pin `pendingPublicKey`, set
-          `trust = .unverified`, clear the pending item, and, if the user is
-          admin of any group with this member, queue a new roster.
-        *   **Keep old key**: add the key to `rejectedKeys` and clear the
-          pending item; sessions with that key are refused with no new
-          banner.
+          `trust = .verified` (the user has just compared codes), clear the
+          pending item, and, if the user is admin of any group with this
+          member, queue a new roster;
+        *   **Keep old key**: add the key to `rejectedKeys` (bounded to the
+          10 most recent) and clear the pending item.
     *   Why: Technical Plan §2, §7, CUJ 3.
 
 #### 22. `LanLinkTests/` (Create)
-*   **Type / Scope**: XCTest.
+*   **Type / Scope**: XCTest (hostless).
 *   **Proposed Changes**:
 
     | Test file | What it covers |
     | :--- | :--- |
-    | `IdentityTests` | Fingerprint vectors. Device ID hashing vector and the fallback path. `.notFound` creates a key; `.error` throws. |
-    | `KeyChangeTests` | A known device ID with a new key creates one pending item; delivery over the pinned key's sessions continues; nothing is sent to the new key; a second new key within 24 h does not replace the pending one; Accept pins; Keep records the rejected key; state survives relaunch. |
-    | `SafetyCodeTests` | The alphabet has 256 unique entries. Both sides compute the same code. A reveal that does not match the commit fails. A changed transcript or nonce changes the code. Timeout. |
-    | `HandshakeV2Tests` | Both sides derive the same keys. Two sessions give different keys. Changing any hello byte gives different keys. A forged `peerID` fails validation. A responder with the wrong static key fails `ready`. A replayed old `hello` plus old sealed frames is rejected. |
-    | `SealerTests` | Round trip. Reordered, repeated or skipped frames fail. The counter limit throws. |
-    | `WireProtocolTests` | Golden JSON fixtures in `Fixtures/wire-v2/*.json` decode. Unknown `PacketType` and `PayloadKind` decode as `.unknown`. Frame size limit. |
-    | `StoreTests` | A v1 store is moved to the backup folder and the app starts empty. A store that cannot open shows the recovery screen. |
-    | `DuplicateTests` | A repeated (conversationID, senderID, id) is dropped and re-acked, never overwritten; the same `id` from another sender is dropped. |
-    | `LoopbackTests` | Two `SessionManager` instances on port 0, `advertise: false`, with `InMemoryKeyStore`. Dial, handshake, message, and close; simultaneous dial keeps one session. |
+    | `LanLinkTests/IdentityTests.swift` | Fingerprint vectors; device-ID hash vector; fallback path has the same format; `.found` with corrupt bytes throws `.corrupt`; `.notFound` creates and saves; `.error` throws. |
+    | `LanLinkTests/SafetyCodeTests.swift` | Alphabet has 256 unique entries and matches a checked-in SHA-256 of the JSON; both sides compute the same code; reveal mismatch fails; changed transcript or nonce changes the code; 60 s timeout. |
+    | `LanLinkTests/HandshakeV2Tests.swift` | Both sides derive the same keys; two sessions differ; changing any hello byte changes keys; forged `peerID` fails `validate`; wrong static key fails `ready`; replayed old `hello` plus old sealed frames is rejected. |
+    | `LanLinkTests/SealerTests.swift` | Round trip; reordered, repeated or skipped frames fail; counter exhaustion throws. |
+    | `LanLinkTests/WireProtocolTests.swift` | Golden fixtures `LanLinkTests/Fixtures/wire-v2/hello.json`, `ready.json`, `message.json`, `roster.json`, `epochSync.json` decode; unknown `PacketType` and `PayloadKind` decode as `.unknown`; missing `isWhisper`/`sentAt` decode with defaults; `Capability.required(for:)` table. |
+    | `LanLinkTests/RouterKeyTests.swift` | Using a fake `SessionTransport`: first contact allowed; pinned key allowed; new key quarantined with one pending item; payloads dropped except `verify*`; a second new key within 24 h does not replace the pending one; Keep records the rejected key and closes later sessions; state survives a new `ModelContext`. |
+    | `LanLinkTests/DuplicateTests.swift` | Repeated (conversationID, senderID, id) dropped and re-acked, never overwritten; same `id` from another sender dropped. |
+    | `LanLinkTests/FileTransferTests.swift` | `FileDecision` for contact / request / quarantined / group size / already-have; assembler rejects oversize, out-of-order and stalled transfers; streamer stops on an early ack. |
+    | `LanLinkTests/StoreTests.swift` | A `default.store` is moved to the backup folder and v2 opens empty; a corrupt v2 store yields the recovery path. |
+    | `LanLinkTests/LoopbackTests.swift` | Two `SessionManager` instances (`port: 0`, `advertise: false`, `browse: false`, `InMemoryKeyStore`, injected device IDs) dial `boundPort` on `127.0.0.1`: handshake, message, ack, close; simultaneous dial keeps one session; a 1 MB file transfers with pacing. |
 
 ### Phase 1: Ship 1:1 to friends
 
@@ -1353,359 +1689,432 @@ job moves to the file named.
 *   **Proposed Changes**:
     *   The script draws three concentric radar rings and a dot on a dark
         gradient with Core Graphics.
-    *   It writes the 10 macOS icon sizes (16–1024, @1x and @2x) and
-        `Contents.json`.
+    *   It writes `icon_16x16.png`, `icon_16x16@2x.png`, and likewise for 32,
+        128, 256 and 512 (10 files), plus `Contents.json`.
     *   Run once by hand; the PNGs are committed.
-    *   `project.yml` adds `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`.
+    *   `project.yml` adds the asset catalog and
+        `ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon`.
 
 #### 24. `project.yml` (Modify)
+*   **Type / Scope**: Build configuration.
 *   **Proposed Changes**:
-    *   `packages: Sparkle: { url: https://github.com/sparkle-project/Sparkle, from: "2.6.0" }`
-        and a dependency on product `Sparkle` in the app target.
-    *   `CURRENT_PROJECT_VERSION` is overridden by CI with
-        `CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER`.
-    *   `CODE_SIGN_STYLE: Manual` and `CODE_SIGN_IDENTITY: "LanLink Self-Signed"`
-        for Release; Debug keeps local automatic signing.
+    *   `packages: Sparkle: { url: https://github.com/sparkle-project/Sparkle, exactVersion: "2.6.4" }`
+        and a dependency on product `Sparkle` in the app target. The exact
+        pin lets the release job download the matching tools (item 30).
+    *   `CURRENT_PROJECT_VERSION: "1"` locally; CI passes
+        `CURRENT_PROJECT_VERSION=$((1000 + GITHUB_RUN_NUMBER))` (§12).
+    *   `MARKETING_VERSION` stays in `project.yml`; the release job checks
+        that the pushed tag equals `v$MARKETING_VERSION` and fails
+        otherwise.
+    *   Release configuration: `CODE_SIGN_STYLE: Manual`,
+        `CODE_SIGN_IDENTITY: "LanLink Self-Signed"`; Debug keeps automatic
+        local signing.
 
 #### 25. `LanLink/Resources/Info.plist` and `LanLink/Resources/LanLink.entitlements` (Modify)
+*   **Type / Scope**: App metadata and entitlements.
 *   **Proposed Changes**:
-    *   Info.plist:
-        *   `SUFeedURL` =
-            `https://github.com/Nabhyaraj-Sonagara/LanLink/releases/latest/download/appcast.xml`;
-        *   `SUPublicEDKey` = the public key printed by Sparkle's
-            `generate_keys`;
-        *   `SUEnableInstallerLauncherService = YES`;
-        *   `SUEnableAutomaticChecks = YES`, `SUScheduledCheckInterval = 86400`.
+    *   Info.plist: `SUFeedURL` =
+        `https://github.com/Nabhyaraj-Sonagara/LanLink/releases/latest/download/appcast.xml`;
+        `SUPublicEDKey` = the public key printed by Sparkle's
+        `generate_keys`; `SUEnableInstallerLauncherService = YES`;
+        `SUEnableAutomaticChecks = YES`; `SUScheduledCheckInterval = 86400`.
     *   Entitlements: add
         `com.apple.security.temporary-exception.mach-lookup.global-name`
         with `$(PRODUCT_BUNDLE_IDENTIFIER)-spks` and
-        `$(PRODUCT_BUNDLE_IDENTIFIER)-spki`.
+        `$(PRODUCT_BUNDLE_IDENTIFIER)-spki`. `network.client`, already
+        present, covers Sparkle's downloads.
     *   Why: Sparkle's documented sandbox setup.
 
 #### 26. `LanLink/App/Updater.swift` (Create) and `LanLink/App/LoginItem.swift` (Create)
 *   **Type / Scope**: Swift.
 *   **Proposed Changes**:
-    *   `Updater` wraps `SPUStandardUpdaterController` and provides a
-        "Check for Updates…" command in the app menu.
-    *   `LoginItem`:
-        *   `isEnabled` reads `SMAppService.mainApp.status`;
-        *   `setEnabled(_:)` calls `register()` / `unregister()` and shows
-            the system's error text on failure;
-        *   `.requiresApproval` shows a button that opens System Settings →
-            Login Items.
+    *   `@Observable final class Updater` wraps
+        `SPUStandardUpdaterController(startingUpdater: true, …)`, exposes
+        `checkForUpdates()` and `automaticallyChecksForUpdates`, and is put
+        in the SwiftUI environment for the menu command, Settings and the
+        `/updates` command.
+    *   `@Observable final class LoginItem`: `isEnabled` reads
+        `SMAppService.mainApp.status == .enabled`; `setEnabled(_:)` calls
+        `register()` / `unregister()` and shows the error's
+        `localizedDescription`; on `.requiresApproval` it shows a button
+        that calls `SMAppService.openSystemSettingsLoginItems()`.
 
 #### 27. `LanLink/App/LanLinkApp.swift` and `LanLink/Views/SettingsView.swift` (Modify)
+*   **Type / Scope**: SwiftUI.
 *   **Proposed Changes**:
-    *   App: `CommandGroup(replacing: .appInfo)` opens the standard About
-        panel, with credits holding the peer ID and "End-to-end encrypted,
-        local network only". Also adds the Updater command.
-    *   Settings: a new "General" tab with:
-        *   Launch at login (off by default);
-        *   Automatically check for updates (Sparkle's
-          `automaticallyChecksForUpdates`);
-        *   version and build.
+    *   `CommandGroup(replacing: .appInfo)` calls
+        `NSApp.orderFrontStandardAboutPanel(options:)` with credits holding
+        "your ID" and "End-to-end encrypted, local network only".
+        `CommandGroup(after: .appInfo)` adds "Check for Updates…".
+    *   Settings gains a "General" tab: Launch at login (off by default),
+        Automatically check for updates, version and build.
 
-#### 28. Spike: self-signed signing, Keychain and Sparkle (Task, no file)
-*   **Proposed Changes**: Before items 29–31, on macOS 14, 15 and 26:
-    1.  Build v2.0.0 and v2.0.1, both signed with the self-signed
-        certificate.
+#### 28. Spike: self-signed signing, Keychain, Sparkle and IOKit (Task, no file)
+*   **Type / Scope**: Manual test, before items 29–31.
+*   **Proposed Changes**: on macOS 14, 15 and 26:
+    1.  Build v2.0.0 and v2.0.1 locally with the Release configuration and
+        the self-signed certificate; put the v2.0.1 DMG and an
+        `appcast.xml` on a draft GitHub release; point a spike build's
+        `SUFeedURL` at it.
     2.  Install v2.0.0 from a quarantined DMG and approve "Open Anyway".
+        Screenshot each step (item 33). Record Gatekeeper's exact wording.
     3.  Update to v2.0.1 through Sparkle.
-    4.  Record whether the update installs, whether "Open Anyway" comes
-        back, and whether the peer ID is unchanged.
-    5.  Log whether the sandboxed app can read `IOPlatformUUID` (Open
-        Question Q3).
+    4.  Record, with the action for each result:
 
-    If the peer ID changes, set `LANLINK_FILE_KEYSTORE=1` (item 3). If
-    Sparkle refuses the update, stop and return to the design. Results go
-    into the design's Open Questions Q1, Q2 and Q3. For the spike, the
-    v2.0.1 DMG and `appcast.xml` are uploaded by hand to a draft GitHub
-    release, and a local spike build points `SUFeedURL` at it.
+        | Observation | If yes | If no |
+        | :--- | :--- | :--- |
+        | Update installs | continue | Q2 fails: stop Phase 1 and reopen the design's distribution section (§12) |
+        | Peer ID unchanged after update | continue | Q1 fails: add `FileKeyStore` (item 3) and repeat the spike |
+        | "Open Anyway" not needed again after update | continue | document the extra step in the README; continue |
+        | `IOPlatformUUID` readable in the sandbox | continue | Q3: the UserDefaults fallback is used; note it in Risks |
+
+    5.  Write the results into the design's Open Questions.
 
 #### 29. `.github/workflows/ci.yml` (Create)
 *   **Type / Scope**: GitHub Actions.
-*   **Proposed Changes**:
-    *   On pull request and push: `runs-on: macos-15`.
-    *   Steps: `brew install xcodegen`, `xcodegen generate`, then
-        `xcodebuild test -scheme LanLink -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO`.
+*   **Proposed Changes**: on pull request and push, `runs-on: macos-15`:
+    1.  `brew install xcodegen`; `xcodegen generate`.
+    2.  `xcodebuild test -scheme LanLink -destination 'platform=macOS'
+        -enableCodeCoverage YES -resultBundlePath build/tests.xcresult
+        CODE_SIGNING_ALLOWED=NO`.
+    3.  `scripts/check_coverage.sh build/tests.xcresult` (item 29a).
+
+#### 29a. `scripts/check_coverage.sh` (Create)
+*   **Type / Scope**: Shell script.
+*   **Proposed Changes**: runs `xcrun xccov view --report --json` on the
+    result bundle and fails if line coverage is below 90% for any of
+    `HandshakeV2.swift`, `Sealer.swift`, `SafetyCode.swift`,
+    `MessageRouter.swift`, `RosterReducer.swift` (from Phase 3) or
+    `Ordering.swift` (from Phase 3). Files not yet present are skipped.
 
 #### 30. `.github/workflows/release.yml` and `scripts/ExportOptions.plist` (Create)
 *   **Type / Scope**: GitHub Actions.
-*   **Proposed Changes**: On a `v*` tag push, `runs-on: macos-15`:
-    1.  `brew install xcodegen create-dmg`, then `xcodegen generate`.
-    2.  Decode secret `SIGNING_CERT_P12` (base64) with
+*   **Proposed Changes**: on a `v*` tag push, `runs-on: macos-15`,
+    `environment: release` (requires the author's approval, §12):
+    1.  Check the tag equals `v$MARKETING_VERSION` from `project.yml`.
+    2.  `brew install xcodegen create-dmg`; `xcodegen generate`.
+    3.  Decode secret `SIGNING_CERT_P12` (base64) with
         `SIGNING_CERT_PASSWORD` into a temporary keychain.
-    3.  `xcodebuild archive` with `CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER`.
-    4.  `xcodebuild -exportArchive` with `ExportOptions.plist`
-        (method `mac-application`, manual signing, the self-signed
+    4.  `xcodebuild archive -scheme LanLink -configuration Release
+        CURRENT_PROJECT_VERSION=$((1000 + GITHUB_RUN_NUMBER))`.
+    5.  `xcodebuild -exportArchive` with `ExportOptions.plist` (method
+        `mac-application`, `signingStyle` manual, the self-signed
         identity).
-    5.  `codesign --verify --deep --strict`.
-    6.  `create-dmg` → `LanLink-<version>.dmg`.
-    7.  Download Sparkle's release tools at the same version as the SPM
-        package, then run `generate_appcast` with the `SPARKLE_ED_PRIVATE_KEY`
-        secret, using the release download URL prefix.
-    8.  `gh release create` with the DMG and `appcast.xml`.
-    9.  Delete the temporary keychain in an `always()` step.
+    6.  `codesign --verify --deep --strict`.
+    7.  `create-dmg` → `LanLink-<MARKETING_VERSION>.dmg`.
+    8.  Download `Sparkle-2.6.4.tar.xz` from Sparkle's GitHub release (the
+        version pinned in item 24) and run `bin/generate_appcast` with the
+        `SPARKLE_ED_PRIVATE_KEY` secret and
+        `--download-url-prefix https://github.com/Nabhyaraj-Sonagara/LanLink/releases/download/<tag>/`.
+    9.  `gh release create <tag>` with the DMG and `appcast.xml`.
+    10. Delete the temporary keychain in an `if: always()` step.
 
 #### 31. `docs/RELEASING.md` (Create)
 *   **Type / Scope**: Docs.
 *   **Proposed Changes**:
     *   Creating the self-signed code-signing certificate in Keychain
-        Access (Certificate Assistant → Code Signing) and exporting the
-        .p12.
-    *   Running Sparkle `generate_keys`. The private key is kept in a
-        password manager as the offline backup, and the GitHub secret is
-        created from it.
-    *   The list of secrets.
-    *   How to tag a release.
-    *   What happens if a key is lost or leaked: a lost EdDSA key means
-        every friend reinstalls by hand; a leaked one means rotating it
-        and asking friends to reinstall.
+        Access (Certificate Assistant → Code Signing, 20-year validity),
+        exporting the `.p12`.
+    *   Running Sparkle `generate_keys`; the private key is backed up in a
+        password manager and the GitHub secret created from it.
+    *   Creating the `release` environment with the author as required
+        reviewer.
+    *   The list of secrets; how to bump `MARKETING_VERSION` and tag.
+    *   Lost key → every friend reinstalls by hand; leaked key → rotate and
+        ask friends to reinstall.
 
 #### 32. `README.md` (Modify)
+*   **Type / Scope**: Docs.
 *   **Proposed Changes**:
     *   New "Install" section first: download the DMG, drag the app to
-        Applications, then "Open Anyway" with 3 screenshots in
-        `docs/images/`.
-    *   The Build section moves below it.
-    *   MAC wording becomes "your ID" and `/verify`.
-    *   The security model section is updated for handshake v2.
+        Applications, then "Open Anyway", with the screenshots from item 33.
+    *   The Build section moves below it and mentions `xcodegen generate`
+        and the `LanLink` scheme.
+    *   MAC wording becomes "your ID" and `/verify`; the security model
+        section describes handshake v2.
 
-#### 33. `docs/images/open-anyway-1.png` … `-3.png` (Create)
-*   **Proposed Changes**: Screenshots taken by the author on macOS 15
-    during the spike.
+#### 33. `docs/images/open-anyway-1.png`, `docs/images/open-anyway-2.png`, `docs/images/open-anyway-3.png` (Create)
+*   **Type / Scope**: Images.
+*   **Proposed Changes**: screenshots taken by the author on macOS 15
+    during the spike (item 28).
 
-#### 34. Requests gate: `LanLink/Views/RequestsView.swift` (Create) and `SidebarView.swift` (Modify)
+#### 34. `LanLink/Views/RequestsView.swift` (Create), `LanLink/Views/SidebarView.swift` and `LanLink/Services/ConversationService.swift` (Modify)
+*   **Type / Scope**: SwiftUI + Swift.
 *   **Proposed Changes**:
-    *   A collapsed "Requests (n)" row at the bottom of the sidebar opens a
-        list with Accept and Decline.
-    *   Receive logic (in the view model for Phase 1, moved to
-        `ConversationService` in Phase 3):
-        *   a sender with no contact → `Contact(isRequest: true)`, no
-          sound, no badge;
-        *   `fileStart` from a request or non-contact → not accepted, and
-          the assembler is never started.
-    *   Why: Technical Plan §8.
+    *   A collapsed "Requests (n)" row at the bottom of the sidebar opens
+        `RequestsView`: each request's name, first message and Accept /
+        Decline.
+    *   `ConversationService.receive` for a sender with no contact: create
+        `Contact(isRequest: true)`; no sound, notification or badge.
+    *   Caps (G12): at most 20 request contacts and 50 messages per request,
+        text only, at most 4 KB each (longer text is truncated). Over a cap,
+        the oldest request (or its oldest message) is deleted first.
+    *   `MessageRouter`'s `FileApprover` returns `refuse` for requests (item
+        11a); `RosterReducer` (Phase 3) rejects rosters from requests.
+    *   Accept: `isRequest = false`. Decline: delete the contact, its direct
+        conversation and its messages.
+    *   Tests: `LanLinkTests/RequestsTests.swift` covers the caps,
+        truncation, refused files, Accept and Decline.
 
 ### Phase 2: Reliability
 
-#### 35. `LanLink/Networking/MessageRouter.swift` (Create)
-*   **Type / Scope**: Swift.
+#### 35. `LanLink/Networking/MessageRouter.swift` (Modify: durable outbox)
+*   **Type / Scope**: Swift, main actor.
 *   **Proposed Changes**:
-    *   `enqueue(messageID:, recipients:, payload:)` writes `OutboxItem`
-        rows on the main actor.
+    *   Replaces the Phase 0–1 in-memory retry with `OutboxItem` rows.
+    *   `enqueue(_ payload: SecurePayload, messageID: UUID?, conversationID: UUID?, recipients: [String])`
+        writes one row per recipient with `payload` = the encoded
+        `SecurePayload` and `payloadKind` from it.
     *   `trySend(row)`, in order:
-        1.  If the needed capability is missing → `needsUpdate`.
-        2.  Send only over a session whose key is the contact's pinned key;
-            if none, leave the row `waiting`.
-        3.  If `SessionManager.send` succeeds → `sent`.
-    *   On `sessionOpened`: compare the session's key with the pin for its
-        device ID (first contact: pin it; same: continue; rejected key:
-        close; different: record a pending key per Technical Plan §2 and
-        accept no payloads from it). Then send `epochSync` for shared
-        groups, wait for the peer's, cancel rows to members outside the
-        higher-epoch roster, and send that peer's `waiting`, `sent` and
-        `needsUpdate` rows in `createdAt` order, re-checking capabilities.
-    *   Received `message`: check (conversationID, senderID, id) first;
-        duplicates are dropped and acked again, never inserted.
-    *   Reconnect timer: every 30 s, dial contacts that have waiting rows
-        and are visible; every 60 s, dial IP-added contacts with waiting
-        rows at their last known address.
-    *   On `ack`: mark the row `acked` and recompute `Message.status`.
+        1.  If the peer's caps lack `Capability.required(for:)` → state
+            `needsUpdate`.
+        2.  If the recipient's contact has a pending key and no session with
+            the pinned key is live → stay `waiting` (rows are never sent to
+            the new key).
+        3.  If `transport.send` succeeds → `sent`; `attempts += 1`.
+    *   On `sessionOpened` (after the Phase 0 pin check):
+        1.  if the peer has `groups`, run the `epochSync` exchange of
+            Technical Plan §7 (send, wait at most 5 s, cancel rows to
+            members outside the higher-epoch roster, pause groups where the
+            peer's epoch is higher);
+        2.  send that peer's `waiting`, `sent` and `needsUpdate` rows in
+            `createdAt` order, re-checking caps.
+    *   `blocked` is set on rows for a paused group (step 1) and cleared when
+        the admin's roster arrives.
+    *   On `ack` from the row's recipient: state `acked`; recompute
+        `Message.status` (§5 rules).
+    *   Reconnect timer: every 30 s, `transport.dial` contacts with waiting
+        rows that are visible; every 60 s, `transport.connect` IP-added
+        contacts with waiting rows at `lastKnownAddress`.
     *   An hourly timer and a check at launch mark rows older than 7 days
         `expired`.
-    *   File rows use `FileStreamer`, one recipient at a time per file.
-    *   Received `message`: save it, then send `ack` (only if the peer has
-        the `ack` capability).
+    *   File rows call `transport.sendFile`, one recipient at a time per
+        file.
     *   Why: Technical Plan §6, Goal G7.
 
 #### 36. `LanLink/Views/MessageBubbleView.swift` (Modify)
-*   **Proposed Changes**:
-    *   One glyph for status: clock = queued, single check = sent,
-        filled check = delivered, exclamation = failed.
-    *   Group tooltip: "Delivered to 3 of 4".
-    *   No other marks.
+*   **Type / Scope**: SwiftUI.
+*   **Proposed Changes**: group messages show a tooltip "Delivered to n of m"
+    on the status glyph. A row in `needsUpdate` shows the glyph for
+    `queued` with tooltip "<name> needs to update LanLink"; `blocked`
+    shows `queued` with tooltip "Waiting for the group admin".
 
 #### 37. `LanLinkTests/OutboxTests.swift` (Create)
-*   **Proposed Changes**: A fake `SessionManager` protocol double. Tests:
-    *   queued while offline, sent and acked on reconnect;
-    *   duplicate delivery is ignored and acked again;
-    *   `sent` with no ack is resent on the next session;
-    *   7-day expiry;
-    *   `needsUpdate` when the peer lacks the capability.
+*   **Type / Scope**: XCTest.
+*   **Proposed Changes**: with a fake `SessionTransport`: queued while
+    offline, sent and acked on reconnect; a row survives a new
+    `ModelContext` (relaunch) and is rebuilt from `payload`; `sent` with no
+    ack is resent next session; ack from a non-recipient ignored; 7-day
+    expiry; `needsUpdate` when the peer lacks the capability.
 
 ### Phase 3: Groups
 
-#### 38. `LanLink/Services/ConversationService.swift` (Create)
+#### 38. `LanLink/Services/ConversationService.swift` (Modify: groups)
 *   **Type / Scope**: Swift, main actor.
 *   **Proposed Changes**:
-    *   `createGroup(title:, members:)` (at most 7 others, contacts only).
-    *   `addMember`, `removeMember` (admin only; bumps `epoch`; queues a
-        roster to all current members plus the removed one).
-    *   `send(text:, whisper:, in:)` and `sendFile(url:, in:)`. The 25 MB
-        limit applies to groups.
-    *   `handle(payload:, from:)` sends each kind to the right handler,
-        applying the Requests rule and roster membership.
-    *   Lamport: the next value is `conversation.lamport + 1` on send; on
-        receive the conversation's value becomes `max(own, received)`.
-    *   Late-arrival label: set if the message's lamport is below the
-        highest lamport already shown when it arrives.
-    *   All receive and send logic from `LanLinkViewModel` moves here.
+    *   `createGroup(title: String, members: [String]) throws -> Conversation`
+        (contacts only, at most 7 others).
+    *   `addMember(_ deviceID: String, to: Conversation)`,
+        `removeMember(_ deviceID: String, from: Conversation)` (admin only;
+        bump `epoch`; enqueue the roster to all current members plus the
+        removed one; insert a system line).
+    *   `leave(_ conversation: Conversation)`: mark read-only and enqueue a
+        `leave` payload to the admin.
+    *   `send(text:whisper:in:)`, `sendFile(url:in:)` (25 MB for groups),
+        `sendNudge(in:all:)`.
+    *   `receive` routes group payloads: roster via `RosterReducer`;
+        `leave` at the admin → `removeMember`; messages from senders not in
+        the current roster dropped.
+    *   Lamport: on send `conversation.lamport + 1`; on receive
+        `max(own, received)`. `arrivedLate` is set if the received lamport
+        is below the highest lamport already in the conversation.
+    *   System lines (`Message.systemEvent`): "Ana added Ben (key vouched
+        for by Ana)", "Ben was removed", "You were removed", "Ben left".
 
 #### 39. `LanLink/Services/RosterReducer.swift` (Create)
 *   **Type / Scope**: Swift, pure.
 *   **Proposed Changes**:
-    *   `func apply(_ roster: RosterPayload, from sender: String, current: Conversation?, localID: String, senderIsContact: Bool) -> RosterDecision`,
-        which returns one of:
-        *   `.reject(reason)`, when the sender isn't a contact, the session's
-          key isn't the admin's pinned key, `adminID` isn't the sender's
-          device ID, the epoch isn't higher, or there are more than 8
-          members;
-        *   `.create`;
-        *   `.update(added:, removed:)`;
-        *   `.removedSelf`.
-    *   `ConversationService` applies the decision and creates
-        `introducedBy` contacts (not for rooms). A roster key that differs
-        from a key the user pinned becomes a pending key; it never
-        overwrites the pin. Applying a roster cancels outbox rows to removed
-        members. A received `leave` from a member, at the admin, removes
-        them with a new epoch.
+    *   ```swift
+        struct RosterContext {
+            let senderDeviceID: String
+            let senderSessionKey: Data
+            let senderIsContact: Bool
+            let pinnedAdminKey: Data?     // nil for a new group
+            let current: (epoch: Int, adminID: String, memberIDs: [String])?
+            let localDeviceID: String
+        }
+        enum RosterDecision { case reject(RosterRejection), create,
+                              update(added: [String], removed: [String]), removedSelf }
+        static func apply(_ roster: RosterPayload, _ ctx: RosterContext) -> RosterDecision
+        ```
+    *   Reject when: the sender is not a contact; for an existing group,
+        `senderSessionKey != pinnedAdminKey` or `adminID !=
+        senderDeviceID` or `current.adminID != roster.adminID`; the epoch is
+        not higher; more than 8 members.
+    *   `ConversationService` applies the decision: creates
+        `introducedBy` contacts (not for rooms); a roster key that differs
+        from a user's pin becomes a pending key and never overwrites it;
+        cancels outbox rows to removed members.
 
 #### 40. `LanLink/Services/Ordering.swift` (Create)
 *   **Type / Scope**: Swift, pure.
-*   **Proposed Changes**: `static func sorted(_ messages:) -> [Message]` by
-    `(lamport, senderID, id)`, plus the late-arrival rule.
+*   **Proposed Changes**: `static func sorted(_ messages: [Message]) -> [Message]`
+    by `(lamport, senderID, id.uuidString)`. The late-arrival rule lives
+    only in `ConversationService` (item 38).
 
-#### 41. Views: `LanLink/Views/ConversationComposerView.swift`, `LanLink/Views/GroupInfoView.swift` (Create); `SidebarView.swift`, `ChatView.swift`, `MessageBubbleView.swift` (Modify)
+#### 41. `LanLink/Views/ConversationComposerView.swift`, `LanLink/Views/GroupInfoView.swift` (Create); `LanLink/Views/SidebarView.swift`, `LanLink/Views/ChatView.swift`, `LanLink/Views/MessageBubbleView.swift` (Modify)
+*   **Type / Scope**: SwiftUI.
 *   **Proposed Changes**:
-    *   Composer sheet: title, contact picker (7 others max), and "Room" options
+    *   Composer sheet: title, contact picker (up to 7), and Room options
         (duration) used in Phase 5.
-    *   Group info: members with safety-code status, "needs update" or
-        "waiting for new key" badges, admin-only Remove with the "they
-        keep what they already received" dialog, and Leave.
+    *   Group info: members with verified / unverified / pending-key /
+        needs-update badges; admin-only Add (contact picker) and Remove
+        (with the "they keep what they already received" dialog); Leave.
     *   The sidebar lists conversations sorted by `lastActivityAt`.
-    *   Group bubbles show the sender's name above each run of messages.
-    *   The chat shows system lines: "Ana added Ben (key vouched for by
-        Ana)" and "You were removed".
+    *   Group bubbles show the sender's name above each run of messages;
+        `arrivedLate` shows a small "arrived late" label; `systemEvent`
+        messages render as centred grey lines.
 
-#### 42. `LanLinkTests/RosterReducerTests.swift`, `OrderingTests.swift`, `GroupLoopbackTests.swift` (Create)
-*   **Proposed Changes**:
-    *   Every reject reason.
-    *   Removed member receives nothing after the epoch bump.
-    *   Same order on 3 instances after random delivery delays.
-    *   Late-arrival label.
-    *   Three `SessionManager` instances on loopback: create, message,
-        remove.
+#### 42. `LanLinkTests/RosterReducerTests.swift`, `LanLinkTests/OrderingTests.swift`, `LanLinkTests/GroupLoopbackTests.swift` (Create)
+*   **Type / Scope**: XCTest.
+*   **Proposed Changes**: every reject reason; removed member receives
+    nothing after the epoch bump; `epochSync` timeout, non-`groups` peer,
+    and pause-until-admin; same order on 3 instances after random delays;
+    `arrivedLate`; Lamport max on receive; three loopback `SessionManager`s:
+    create, message, remove, leave.
 
 ### Phase 4: Command palette
 
 #### 43. `LanLink/Commands/CommandRegistry.swift` (Create)
 *   **Type / Scope**: Swift, main actor.
 *   **Proposed Changes**:
-    *   `struct Command { id, title, keywords, slash: String?, isAvailable: (Context) -> Bool, run: (Context, String) -> Void }`.
-    *   Registers every command in the Technical Plan §10 table: `/nudge
-        [@all]`, `/whisper <text>`, `/send`, `/group`, `/members add|remove`,
-        `/leave`, `/room [duration]`, `/room end`, `/verify`,
-        `/key accept|keep`, `/requests [accept|decline]`, `/radar`,
-        `/updates`, `/settings`.
-    *   `func match(_ query:) -> [Command]` is a case-insensitive
-        subsequence match, ranked by the earliest match start and then by
-        title length.
-    *   Durations accept `15m`, `1h` and `90m`, between 5 minutes and
-        12 hours.
+    *   ```swift
+        struct CommandContext {
+            let conversation: Conversation?   // current chat, if any
+            let selectedContact: Contact?     // for direct chats
+            let isAdmin: Bool
+            let services: AppServices         // router, conversation service, updater
+        }
+        struct Command {
+            let id: String; let title: String; let keywords: [String]
+            let slash: String?
+            let isAvailable: (CommandContext) -> Bool
+            let run: (CommandContext, _ argument: String) -> Void
+        }
+        ```
+    *   Registers every command in the Technical Plan §10 table. Targets:
+        `/members add|remove <name>`, `/requests accept|decline <name>` and
+        `/key accept|keep` act on the named contact, or on the current
+        conversation's contact when no name is given; a name is matched
+        with the same subsequence matcher as the palette, and an ambiguous
+        name opens the palette to choose.
+    *   `/settings` uses SwiftUI's `openSettings` environment action;
+        `/updates` calls `Updater.checkForUpdates()`.
+    *   `func match(_ query: String) -> [Command]`: case-insensitive
+        subsequence match, ranked by earliest match start, then title
+        length.
+    *   Duration grammar for `/room`: `<n>m` or `<n>h`, one unit only
+        (`90m` yes, `1h30m` no), from 5 minutes to 12 hours; bare `/room`
+        means 30 minutes.
 
-#### 44. `LanLink/Views/CommandPaletteView.swift`, `LanLink/Views/SlashSuggestionsView.swift` (Create); `ContentView.swift`, `ChatView.swift`, `LanLinkApp.swift`, `LanLink/Theme/Theme.swift` (Modify)
+#### 44. `LanLink/Views/CommandPaletteView.swift`, `LanLink/Views/SlashSuggestionsView.swift` (Create); `LanLink/Views/ContentView.swift`, `LanLink/Views/ChatView.swift`, `LanLink/App/LanLinkApp.swift`, `LanLink/Theme/Theme.swift` (Modify)
+*   **Type / Scope**: SwiftUI.
 *   **Proposed Changes**:
     *   The palette is an overlay on `ContentView`, opened by a
         `CommandGroup` menu item "Command Palette" (⌘K).
-    *   It lists conversations and commands together.
-    *   Arrow keys move the selection, Enter runs it, and Esc closes the
-        palette.
+    *   It lists conversations and commands together; the top result is
+        selected first; arrow keys move the selection; Enter runs it; Esc
+        closes.
     *   `ChatView` shows `SlashSuggestionsView` above the input when the
-        draft starts with `/`. Enter runs the command with the rest of the
+        draft starts with `/`; Enter runs the command with the rest of the
         line as its argument.
-    *   The whisper toggle and nudge button stay as they are. The palette
-        adds no toolbar items.
+    *   The whisper toggle and nudge button stay. No toolbar items are added.
     *   `Theme.swift` adds `Font.lanlinkMono`
         (`.system(.body, design: .monospaced)`).
 
 #### 45. `LanLinkTests/CommandRegistryTests.swift` (Create)
-*   **Proposed Changes**: Match ranking, duration parsing, and availability
-    rules.
+*   **Type / Scope**: XCTest.
+*   **Proposed Changes**: match ranking; duration grammar (valid, invalid,
+    bounds, default); availability rules; target resolution by name.
 
 ### Phase 5: Rooms
 
-#### 46. `LanLink/Services/RoomStore.swift` (Create) and `LanLink/Views/RoomChatView.swift` (Create)
+#### 46. `LanLink/Services/RoomStore.swift`, `LanLink/Views/RoomChatView.swift` (Create); `LanLink/App/AppDelegate.swift`, `LanLink/Services/ConversationService.swift` (Modify)
 *   **Type / Scope**: Swift + SwiftUI.
 *   **Proposed Changes**:
-    *   `@Observable final class RoomStore` holds `rooms: [UUID: Room]`.
-        `Room` has an ID, a creator, members, `durationSeconds`, a local
-        end time computed on receipt, and
-        `messages: [RoomMessage]`. Nothing is `@Model` and nothing is
-        written to disk.
-    *   `ConversationService` sends `roster` payloads with `isRoom = true`
-        directly through `SessionManager.send`, skipping the outbox.
-    *   Ending a room:
-        *   the creator runs `/room end` or quits (`roomEnd` is sent from
-          `applicationWillTerminate`);
-        *   the local end time passes (1 s timer);
-        *   the creator's `sessionClosed` lasts 30 s.
-    *   The room view is text only, with a countdown ring (`Gauge`) and
-        the honest label. File drop and whisper are turned off.
-    *   Room messages never post sounds or badges outside the room view.
-    *   Room rosters never create `Contact` rows; unknown co-members are
-        kept in the `Room` only. Room messages for an unknown room are
-        dropped. Contacts without the `rooms` capability are shown as
-        "can't join".
+    *   ```swift
+        struct RoomMessage: Identifiable { let id: UUID; let senderID: String
+                                           let text: String; let lamport: Int }
+        struct Room { let id: UUID; let creatorID: String
+                      var members: [RosterMember]; let endsAt: Date
+                      var messages: [RoomMessage] }
+        @Observable @MainActor final class RoomStore { var rooms: [UUID: Room] }
+        ```
+        Nothing is `@Model`; nothing is written to disk. `endsAt` is the
+        local time of receipt plus `durationSeconds`.
+    *   Receiving a room roster (`isRoom = true`): accepted only if the
+        sender is a non-request contact and the roster's `adminID` equals
+        the sender's device ID; it creates or updates a `Room` (it does not
+        use `RosterReducer`, which works on persisted conversations).
+    *   Routing: a `message` whose `conversationID` is a key in
+        `RoomStore.rooms` goes to the room; one whose `conversationID`
+        matches nothing persisted and no room is dropped.
+    *   `ConversationService` sends room payloads with
+        `MessageRouter.send` directly (no outbox) and does not ack them.
+        Contacts without `rooms` are shown as "can't join (needs update)".
+    *   Ending: `/room end` sends `roomEnd`; the local end time passes (1 s
+        timer); or no session to the creator has existed for 30 s after its
+        `sessionClosed`. On quit, `AppDelegate.applicationShouldTerminate`
+        returns `.terminateLater`, sends `roomEnd` for rooms this Mac
+        created, waits at most 1 s, then replies
+        `NSApp.reply(toApplicationShouldTerminate: true)`. A creator that
+        crashes is covered by the 30 s rule.
+    *   `RoomChatView`: text only, countdown ring (`Gauge`), and the label
+        "LanLink won't keep this. Others can still screenshot." File drop
+        and whisper are turned off. Room messages post no sounds, badges or
+        notifications.
     *   Why: Technical Plan §9.
 
 #### 47. `LanLinkTests/RoomTests.swift` (Create)
-*   **Proposed Changes**:
-    *   A room ends in each of the 3 ways.
-    *   After the room ends, `RoomStore` is empty, and the SwiftData store
-        has no row with the room's ID.
-    *   Room payloads never create `OutboxItem` rows.
+*   **Type / Scope**: XCTest.
+*   **Proposed Changes**: a room ends in each of the 3 ways; afterwards
+    `RoomStore` is empty and the SwiftData store has no row with the room's
+    ID; room payloads never create `OutboxItem` rows; rosters from requests
+    are refused.
 
 ### Phase 6: Radar
 
-#### 48. `LanLink/Views/RadarView.swift` (Create) and `SidebarView.swift` (Modify)
+#### 48. `LanLink/Views/RadarView.swift` (Create) and `LanLink/Views/SidebarView.swift` (Modify)
 *   **Type / Scope**: SwiftUI.
 *   **Proposed Changes**:
-    *   `Canvas` draws 3 rings.
-    *   Each peer's dot sits on the ring for its `PeerPresence.state`, at
-        an angle taken from the first 2 bytes of its **peer ID** (known from
-        Bonjour before any session). The label is the alias or device name
-        for contacts, and the Bonjour name for others.
-    *   The dot pulses for 0.6 s on a received payload.
+    *   `Canvas` draws 3 rings: connected, visible, recently seen (contacts
+        with `lastSeenAt` in the last 24 h and non-contacts in the router's
+        in-memory last-seen map).
+    *   Each dot's angle = (first 4 hex characters of its peer ID read as a
+        `UInt16`) / 65536 × 360°. Labels: alias or device name for contacts,
+        Bonjour name for others.
+    *   A dot pulses briefly when a payload arrives; with
+        `accessibilityReduceMotion` the pulse is off.
     *   Contacts' dots accept file drops (`.dropDestination(for: URL.self)`)
         and send through `ConversationService`.
-    *   The List/Radar switch at the top of the sidebar (the one navigation
-        control G10 allows), plus `/radar`.
-    *   `prefers reduced motion` turns the pulse off.
+    *   The List/Radar switch at the top of the sidebar (G10), plus
+        `/radar`.
     *   Why: Technical Plan §11.
 
 ### Verification Plan
 
-*   **Compilation/Build**: `xcodegen generate && xcodebuild build -scheme LanLink -destination 'platform=macOS'`
-    on GitHub Actions `macos-15`. This repository's cloud container is
-    Linux and cannot build the app.
-*   **Unit Tests**:
-    *   `xcodebuild test -scheme LanLink -destination 'platform=macOS'`;
-    *   runs on every PR (item 29);
-    *   covers items 22, 37, 42, 45 and 47.
-*   **Static Analysis & Linting**: Build with
-    `SWIFT_STRICT_CONCURRENCY=complete` and warnings treated as errors for
-    the whole app target (Xcode build settings apply per target, not per
-    folder).
-*   **Test Coverage Requirement**: 90%+ line coverage for `HandshakeV2`,
-    `Sealer`, `RosterReducer`, `Ordering`, `MessageRouter` and
-    `SafetyCode` (`VerifySession`), from the Xcode coverage report in CI. UI files have no
-    coverage target.
+*   **Compilation/Build**: `xcodegen generate && xcodebuild build -scheme
+    LanLink -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO` on
+    GitHub Actions `macos-15` (item 29) and on the author's Mac.
+*   **Unit Tests**: `xcodebuild test -scheme LanLink -destination
+    'platform=macOS' -enableCodeCoverage YES CODE_SIGNING_ALLOWED=NO` on
+    every PR; covers items 22, 34, 37, 42, 45 and 47.
+*   **Static Analysis & Linting**: `SWIFT_STRICT_CONCURRENCY=complete` and
+    `SWIFT_TREAT_WARNINGS_AS_ERRORS=YES` on both targets (item 1).
+*   **Test Coverage Requirement**: 90%+ line coverage for the files listed
+    in item 29a, enforced by `scripts/check_coverage.sh` in CI.
 *   **E2E/Integration**:
-    *   Loopback tests (items 22, 42) run in CI.
-    *   Manual checks on 2–3 real Macs, one per phase, following CUJs 1–7.
-    *   The Phase 1 spike (item 28) must pass before the first release.
-
---------------------------------------------------------------------------------
-
-*Drafted with EGM*
+    *   loopback tests (items 22, 42) run in CI;
+    *   manual checks on 2–3 real Macs at the end of each phase, following
+        CUJs 1–7;
+    *   the Phase 1 spike (item 28) must pass before the first release.
