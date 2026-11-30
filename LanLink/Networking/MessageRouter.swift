@@ -87,6 +87,10 @@ final class MessageRouter: FileApprover {
     @ObservationIgnored private(set) var pausedGroups: Set<UUID> = []
     @ObservationIgnored private var awaitedHosts: Set<String> = []
     @ObservationIgnored private var openedFromHost: [String: String] = [:]
+    /// Bumped on every `sessionOpened`, so a `sent` row is resent once per
+    /// new session, never twice on the same one.
+    @ObservationIgnored private var sessionGeneration: [String: Int] = [:]
+    @ObservationIgnored private var sentOnSession: [UUID: String] = [:]
 
     init(transport: SessionTransport, context: ModelContext, identity: Identity,
          attachments: AttachmentStore, clock: @escaping () -> Date = Date.init) {
@@ -184,6 +188,7 @@ final class MessageRouter: FileApprover {
     private func sessionOpened(_ opened: SessionInfo) async {
         var info = opened
         lastSeen[info.peerID] = clock()
+        sessionGeneration[info.peerID, default: 0] += 1
         let contact = fetchContact(info.deviceID)
         info.trust = evaluateTrust(info, contact: contact)
         if info.trust == .refused {
@@ -672,6 +677,8 @@ final class MessageRouter: FileApprover {
             recomputeStatus(messageID: messageID)
             return
         }
+        let sessionToken = "\(info.peerID)#\(sessionGeneration[info.peerID] ?? 0)"
+        if row.state == .sent, sentOnSession[rowID] == sessionToken { return }
         if row.state == .needsUpdate || row.state == .blocked { row.state = .waiting }
         row.attempts += 1
         save()
@@ -702,7 +709,10 @@ final class MessageRouter: FileApprover {
         } else {
             let ok = await transport.send(payload, toPeer: info.peerID)
             guard let live = fetchRow(rowID), live.state.isOpen else { return }
-            if ok { live.state = .sent }
+            if ok {
+                live.state = .sent
+                sentOnSession[rowID] = sessionToken
+            }
         }
         save()
         recomputeStatus(messageID: messageID)

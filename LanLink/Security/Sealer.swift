@@ -26,7 +26,7 @@ final class Sealer {
         let nonce = try Self.nonce(sendCounter)
         let box = try AES.GCM.seal(plaintext, using: keys.send, nonce: nonce)
         sendCounter += 1
-        var out = box.ciphertext
+        var out = Data(box.ciphertext)
         out.append(box.tag)
         return out
     }

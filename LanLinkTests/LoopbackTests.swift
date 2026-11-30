@@ -126,7 +126,8 @@ final class LoopbackTests: XCTestCase {
     func testOneMegabyteFileTransfersWithPacing() async throws {
         let (a, _, logA) = try await make("A")
         let (b, idb, logB) = try await make("B")
-        await b.setFileApprover(AcceptAll())
+        let approver = AcceptAll()   // the transport holds it weakly
+        await b.setFileApprover(approver)
         await a.connect(toHost: "127.0.0.1", port: await b.boundPort)
         await waitFor { !logA.opened.isEmpty && !logB.opened.isEmpty }
 
@@ -144,6 +145,7 @@ final class LoopbackTests: XCTestCase {
         XCTAssertTrue(logA.events.contains {
             if case .fileProgress(let progressID, _) = $0 { return progressID == id } else { return false }
         })
+        withExtendedLifetime(approver) {}
     }
 
     func testRefusedFileIsNeverStreamed() async throws {

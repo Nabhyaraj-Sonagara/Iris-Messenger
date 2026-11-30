@@ -157,7 +157,7 @@ final class FileAssembler: @unchecked Sendable {
               let name = payload.fileName,
               let size = payload.fileSize, size > 0, size <= maxBytes,
               let totalChunks = payload.totalChunks, totalChunks >= 1,
-              totalChunks <= size / FileTransferConfig.chunkSize + 1,
+              totalChunks <= size,   // no empty chunks; bounds the chunk count
               let handle = try? store.beginIncoming(id: payload.id) else { return nil }
         self.id = payload.id
         self.peerID = peerID
