@@ -19,6 +19,8 @@ settings:
     SWIFT_VERSION: "5.9"
     SWIFT_STRICT_CONCURRENCY: complete
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
+    # SE-0418: key-path literals (e.g. in SwiftData #Predicate) are Sendable.
+    SWIFT_UPCOMING_FEATURE_INFER_SENDABLE_FROM_CAPTURES: YES
 
 targets:
   LanLink:

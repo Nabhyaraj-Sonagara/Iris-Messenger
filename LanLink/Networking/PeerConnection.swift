@@ -160,12 +160,14 @@ final class PeerConnection: @unchecked Sendable {
 
     private func writeFrame(_ body: Data, whenProcessed: ((Bool) -> Void)? = nil) {
         let data = FrameCodec.frame(body: body)
+        // The callback runs on this connection's queue, like everything else here.
+        let callback = QueueConfined(whenProcessed)
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
             if error != nil {
                 self?.cancel()
-                whenProcessed?(false)
+                callback.value?(false)
             } else {
-                whenProcessed?(true)
+                callback.value?(true)
             }
         })
     }
@@ -289,4 +291,11 @@ final class PeerConnection: @unchecked Sendable {
             delegate?.peerConnection(self, didReceive: payload)
         }
     }
+}
+
+/// Carries a value that is only ever used on one serial queue across a
+/// `@Sendable` callback boundary.
+struct QueueConfined<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }

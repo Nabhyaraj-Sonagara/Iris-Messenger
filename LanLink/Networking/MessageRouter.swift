@@ -750,7 +750,7 @@ final class MessageRouter: FileApprover {
 
     func syncAndFlush(peerID: String) async {
         guard let info = sessions[peerID] else { return }
-        if info.has(.groups), let groups = conversations?.groups(sharedWith: info.deviceID), !groups.isEmpty {
+        if info.has(.groups), let groups = conversations?.groupsForEpochSync(with: info.deviceID), !groups.isEmpty {
             peerEpochs[peerID] = nil
             let mine = groups.map { EpochEntry(conversationID: $0.id, epoch: $0.epoch) }
             _ = await transport.send(SecurePayload(kind: .epochSync, epochs: mine), toPeer: peerID)
@@ -763,7 +763,7 @@ final class MessageRouter: FileApprover {
     private func applyEpochSync(_ entries: [EpochEntry], from info: SessionInfo) {
         for entry in entries {
             guard let conversation = conversations?.conversation(entry.conversationID),
-                  conversation.isGroup else { continue }
+                  conversation.isGroup, !conversation.removedSelf else { continue }
             if entry.epoch > conversation.epoch {
                 pause(conversation.id)
             } else if conversation.adminID == info.deviceID {

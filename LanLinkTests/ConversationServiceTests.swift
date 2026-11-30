@@ -66,7 +66,8 @@ final class ConversationServiceTests: XCTestCase {
 
     func testSendFileCopiesAndDelivers() async throws {
         let url = try tempFile("photo.png", bytes: 300)
-        let message = try XCTUnwrap(await h.service.sendFile(url: url, in: h.directID(ana)))
+        let sentFile = await h.service.sendFile(url: url, in: h.directID(ana))
+        let message = try XCTUnwrap(sentFile)
         await h.settle()
         XCTAssertEqual(message.attachmentSize, 300)
         XCTAssertNotNil(message.attachmentFile)
@@ -78,7 +79,8 @@ final class ConversationServiceTests: XCTestCase {
     func testRefusedFileIsMarkedRefusedAndNeverResent() async throws {
         h.transport.fileResult = .refused
         let url = try tempFile("doc.pdf", bytes: 10)
-        let message = try XCTUnwrap(await h.service.sendFile(url: url, in: h.directID(ana)))
+        let sentFile = await h.service.sendFile(url: url, in: h.directID(ana))
+        let message = try XCTUnwrap(sentFile)
         await h.settle()
         XCTAssertEqual(message.status, .refused)
         XCTAssertEqual(h.rows().first?.state, .cancelled)
@@ -133,7 +135,8 @@ final class ConversationServiceTests: XCTestCase {
     func testDeleteContactRemovesConversationMessagesFilesAndRows() async throws {
         let url = try tempFile("a.txt", bytes: 5)
         await h.close(ana)
-        let message = try XCTUnwrap(await h.service.sendFile(url: url, in: h.directID(ana)))
+        let sentFile = await h.service.sendFile(url: url, in: h.directID(ana))
+        let message = try XCTUnwrap(sentFile)
         let stored = h.attachments.url(for: message.attachmentFile!)
         let contact = try XCTUnwrap(h.contact(ana.deviceID))
         h.service.delete(contact)

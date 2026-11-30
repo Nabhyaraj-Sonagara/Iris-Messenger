@@ -163,6 +163,12 @@ final class Harness {
         for _ in 0..<40 { await Task.yield() }
     }
 
+    /// Waits out an `epochSync` exchange (timeout 0.2 s) and the flush after it.
+    func waitForFlush() async {
+        try? await Task.sleep(for: .milliseconds(350))
+        await settle()
+    }
+
     func open(_ peer: TestPeer, address: String? = nil) async {
         transport.livePeers.insert(peer.peerID)
         await router.handle(peer.opened(address: address))

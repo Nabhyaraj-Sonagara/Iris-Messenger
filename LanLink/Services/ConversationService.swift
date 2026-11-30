@@ -70,6 +70,14 @@ final class ConversationService {
         return all.filter { !$0.removedSelf && $0.memberIDs.contains(deviceID) }
     }
 
+    /// Groups to list in `epochSync` with `deviceID`: every group whose
+    /// roster on this Mac includes it, including ones this Mac was removed
+    /// from, so a stale sender learns of the newer epoch.
+    func groupsForEpochSync(with deviceID: String) -> [Conversation] {
+        let all = (try? context.fetch(Queries.conversations(kind: .group))) ?? []
+        return all.filter { $0.memberIDs.contains(deviceID) }
+    }
+
     func displayName(for deviceID: String) -> String {
         if deviceID == me { return "You" }
         return contact(deviceID)?.displayName ?? "Unnamed Mac"
@@ -576,6 +584,7 @@ final class ConversationService {
         case .removedSelf:
             guard let group = existing else { break }
             group.epoch = roster.epoch
+            group.memberIDs = roster.members.map(\.deviceID)
             group.removedSelf = true
             save()
             router.cancelAllRows(in: groupID)
