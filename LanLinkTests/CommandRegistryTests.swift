@@ -93,8 +93,10 @@ final class CommandRegistryTests: XCTestCase {
         XCTAssertEqual(CommandRegistry.match("/radar").first?.id, "radar")
         // Keywords count: "poke" finds Nudge.
         XCTAssertEqual(CommandRegistry.match("poke").first?.id, "nudge")
-        // Earlier match start ranks first: "upd" starts "Check for Updates"'s keyword.
-        XCTAssertEqual(CommandRegistry.match("upd").first?.id, "updates")
+        // "upd" starts both /send's "upload" keyword and /updates' "update":
+        // same start, so the shorter title ("Send a File") wins.
+        XCTAssertEqual(CommandRegistry.match("upd").map(\.id).prefix(2), ["send", "updates"])
+        XCTAssertEqual(CommandRegistry.match("updat").first?.id, "updates")
         // Same start: the shorter title wins ("Radar" before longer titles matching "r" at 0).
         XCTAssertEqual(CommandRegistry.match("r").first?.id, "radar")
         XCTAssertTrue(CommandRegistry.match("qqqq").isEmpty)
