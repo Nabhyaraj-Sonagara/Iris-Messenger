@@ -19,7 +19,8 @@ enum HandshakeV2 {
         let name: String
     }
 
-    struct SessionKeys: Sendable {
+    // `SymmetricKey` is an immutable value type; CryptoKit does not mark it Sendable.
+    struct SessionKeys: @unchecked Sendable {
         let send: SymmetricKey
         let recv: SymmetricKey
     }

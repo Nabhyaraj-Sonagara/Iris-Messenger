@@ -5,6 +5,7 @@
 //
 // Usage: swift scripts/make_alphabet.swift scripts/emoji-test-13.0.txt > LanLink/Security/SafetyCodeAlphabet.json
 // Source: https://unicode.org/Public/emoji/13.0/emoji-test.txt
+// (SHA-256 dbd8a566962e1d8b67f2c531ea0241b2ea791c736850a9fdb61fc8a0c62ae0ba)
 //
 // Rule:
 // 1. fully-qualified entries only;
