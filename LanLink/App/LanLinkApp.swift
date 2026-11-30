@@ -28,6 +28,7 @@ struct LanLinkApp: App {
                 .frame(minWidth: 720, minHeight: 460)
                 .task {
                     appDelegate.app = app
+                    app.updater = updater
                     await app.boot()
                 }
         }
@@ -35,6 +36,11 @@ struct LanLinkApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About LanLink") { showAbout() }
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Command Palette") { app.services?.viewModel.paletteVisible.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(app.services == nil)
             }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updater.checkForUpdates() }

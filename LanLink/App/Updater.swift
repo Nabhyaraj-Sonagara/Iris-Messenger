@@ -7,7 +7,7 @@ import Sparkle
 /// without release keys never show Sparkle errors.
 @MainActor
 @Observable
-final class Updater {
+final class Updater: UpdateChecking {
     @ObservationIgnored private let controller: SPUStandardUpdaterController
     let isConfigured: Bool
 

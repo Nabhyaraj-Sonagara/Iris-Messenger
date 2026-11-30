@@ -131,6 +131,7 @@ final class Harness {
     let ui = RecordingUI()
     let clock = TestClock()
     let paths: AppPaths
+    let rooms = RoomStore()
 
     init(deviceID: String = "local-device", name: String = "Local Mac") throws {
         container = try StoreSetup.inMemoryContainer()
@@ -150,6 +151,8 @@ final class Harness {
         service.clock = { clock.now }
         router.conversations = service
         router.ui = ui
+        router.rooms = rooms
+        service.rooms = rooms
     }
 
     var attachments: AttachmentStore { AttachmentStore(paths: paths) }

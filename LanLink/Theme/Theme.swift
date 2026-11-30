@@ -317,3 +317,10 @@ private struct PresetGradient: View {
         }
     }
 }
+
+// MARK: - Monospace (the palette and IDs)
+
+extension Font {
+    /// The one new visual style of the command palette (Technical Plan §10).
+    static let lanlinkMono = Font.system(.body, design: .monospaced)
+}

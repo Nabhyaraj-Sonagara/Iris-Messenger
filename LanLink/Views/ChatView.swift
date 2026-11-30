@@ -109,6 +109,7 @@ struct ChatView: View {
                 if let conversation { GroupInfoView(group: conversation) }
             }
             .onAppear { inputFocused = true }
+            .onChange(of: viewModel.filePickerRequest) { _, _ in showingFileImporter = true }
             .onChange(of: draft) { _, newValue in
                 viewModel.draftChanged(newValue, in: conversationID)
             }
@@ -201,6 +202,9 @@ struct ChatView: View {
 
     private var inputBar: some View {
         VStack(spacing: 4) {
+            if draft.hasPrefix("/") {
+                SlashSuggestionsView(draft: draft, context: viewModel.commandContext())
+            }
             HStack(spacing: 10) {
                 // "Nudge" — summon the other Mac without sending text:
                 // bounces their menu bar + Dock icon and plays a soft tap.
@@ -289,8 +293,10 @@ struct ChatView: View {
 
     private func send() {
         guard canSend else { return }
-        viewModel.send(draft, whisper: whisperMode, in: conversationID)
+        let line = draft
         draft = ""
+        if line.hasPrefix("/"), viewModel.runSlashLine(line) { return }
+        viewModel.send(line, whisper: whisperMode, in: conversationID)
     }
 }
 

@@ -22,6 +22,7 @@ final class AppModel {
         let conversations: ConversationService
         let viewModel: LanLinkViewModel
         let attachments: AttachmentStore
+        let rooms: RoomStore
     }
 
     enum Phase {
@@ -34,6 +35,9 @@ final class AppModel {
     let paths: AppPaths
     @ObservationIgnored private let keyStore: KeyStore
     @ObservationIgnored private var booting = false
+
+    /// Set by `LanLinkApp` so `/updates` reaches Sparkle.
+    @ObservationIgnored weak var updater: UpdateChecking?
 
     init(paths: AppPaths = .live, keyStore: KeyStore = KeychainKeyStore()) {
         self.paths = paths
@@ -76,11 +80,20 @@ final class AppModel {
                                    attachments: attachments)
         let conversations = ConversationService(context: context, identity: identity, router: router,
                                                 attachments: attachments, ui: nil)
+        let rooms = RoomStore()
         let viewModel = LanLinkViewModel(identity: identity, router: router,
-                                         conversations: conversations, attachments: attachments)
+                                         conversations: conversations, attachments: attachments,
+                                         rooms: rooms)
         conversations.ui = viewModel
+        conversations.rooms = rooms
         router.conversations = conversations
         router.ui = viewModel
+        router.rooms = rooms
+        let actions = LiveActions(conversations: conversations, router: router)
+        let context = container.mainContext
+        viewModel.services = AppServices(
+            chat: actions, trust: actions, updates: updater ?? NoUpdates(),
+            contacts: { (try? context.fetch(FetchDescriptor<Contact>())) ?? [] })
         await session.setFileApprover(router)
         router.start()
         do {
@@ -91,7 +104,7 @@ final class AppModel {
         }
         phase = .running(Services(container: container, identity: identity, session: session,
                                   router: router, conversations: conversations,
-                                  viewModel: viewModel, attachments: attachments))
+                                  viewModel: viewModel, attachments: attachments, rooms: rooms))
     }
 
     func retry() async {
@@ -152,9 +165,21 @@ final class AppModel {
         return true
     }
 
+    /// Quit: end the rooms this Mac created (at most ~1 s), then stop.
+    func prepareToQuit() async {
+        guard let services else { return }
+        await services.conversations.endAllRooms()
+    }
+
     func shutdown() async {
         guard let services else { return }
         services.router.stop()
         await services.session.stop()
     }
+}
+
+/// Stand-in until the updater is attached.
+@MainActor
+final class NoUpdates: UpdateChecking {
+    func checkForUpdates() {}
 }

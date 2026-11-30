@@ -55,6 +55,8 @@ final class MessageRouter: FileApprover {
     @ObservationIgnored let clock: () -> Date
     @ObservationIgnored weak var conversations: ConversationService?
     @ObservationIgnored weak var ui: UIEventSink?
+    /// Rooms (Phase 5): memory only, room-scoped pins.
+    @ObservationIgnored weak var rooms: RoomStore?
 
     // MARK: Tunables (tests shorten them)
 
@@ -74,6 +76,8 @@ final class MessageRouter: FileApprover {
     private(set) var presence: [PeerPresence] = []
     private(set) var verifications: [String: VerifyState] = [:]
     private(set) var codes: [String: [String]] = [:]
+    /// Bumped whenever a payload arrives from a peer (radar pulse).
+    private(set) var pulses: [String: Int] = [:]
 
     // MARK: Private state
 
@@ -121,6 +125,7 @@ final class MessageRouter: FileApprover {
                 guard let self else { return }
                 seconds += 1
                 self.verifyTick()
+                self.roomTick()
                 if seconds % Self.reconnectInterval == 0 { await self.reconnectTick() }
                 if seconds % Self.expiryInterval == 0 { self.expireRows() }
             }
@@ -431,9 +436,18 @@ final class MessageRouter: FileApprover {
     func receive(_ payload: SecurePayload, fromPeer peerID: String) async {
         guard let info = sessions[peerID] else { return }
         lastSeen[peerID] = clock()
+        pulses[peerID, default: 0] += 1
 
         if payload.kind.isVerify {
             if info.trust != .refused { await receiveVerify(payload, from: info) }
+            return
+        }
+        if let roomID = payload.conversationID, let room = rooms?.rooms[roomID] {
+            receiveRoomPayload(payload, in: room, from: info)
+            return
+        }
+        if payload.kind == .roster, payload.roster?.isRoom == true {
+            receiveRoomRoster(payload, from: info)
             return
         }
         switch info.trust {
@@ -552,7 +566,7 @@ final class MessageRouter: FileApprover {
     /// For `typing`, `nudge`, `ack` and `epochSync`.
     func sendLive(_ payload: SecurePayload, to deviceID: String) async {
         guard let info = deliverableSession(for: deviceID, group: payload.conversationID != nil) else { return }
-        if let capability = Capability.required(for: payload, isRoomConversation: false),
+        if let capability = Capability.required(for: payload, isRoomConversation: isRoom(payload.conversationID)),
            !info.has(capability) { return }
         _ = await transport.send(payload, toPeer: info.peerID)
     }
@@ -670,7 +684,7 @@ final class MessageRouter: FileApprover {
             if row.state == .blocked || row.state == .needsUpdate { row.state = .waiting; save() }
             return
         }
-        if let capability = Capability.required(for: payload, isRoomConversation: false),
+        if let capability = Capability.required(for: payload, isRoomConversation: isRoom(payload.conversationID)),
            !info.has(capability) {
             row.state = .needsUpdate
             save()
@@ -813,6 +827,80 @@ final class MessageRouter: FileApprover {
         let rows = fetchRows(Queries.outbox(state: .blocked))
         for row in rows { row.state = .waiting }
         save()
+    }
+
+    // MARK: - Rooms (Technical Plan §9)
+
+    func isRoom(_ conversationID: UUID?) -> Bool {
+        guard let conversationID else { return false }
+        return rooms?.rooms[conversationID] != nil
+    }
+
+    /// Room payloads are checked against the room-scoped pin (the roster
+    /// key), not the contact pin. Nothing is acked or saved.
+    private func receiveRoomPayload(_ payload: SecurePayload, in room: Room, from info: SessionInfo) {
+        guard info.trust != .refused,
+              let member = room.member(info.deviceID), member.publicKey == info.publicKey else { return }
+        switch payload.kind {
+        case .message:
+            guard let text = payload.text, !text.isEmpty else { return }
+            rooms?.append(text: text, from: info.deviceID, id: payload.id, lamport: payload.lamport,
+                          to: room.id, now: clock())
+        case .roomEnd:
+            if info.deviceID == room.creatorID { rooms?.end(room.id) }
+        case .roster:
+            guard info.deviceID == room.creatorID, let roster = payload.roster, roster.isRoom,
+                  roster.members.contains(where: { $0.deviceID == identity.deviceID }) else { return }
+            rooms?.updateMembers(roster.members, title: roster.title, in: room.id)
+        default:
+            return
+        }
+    }
+
+    /// A new room's roster: only from a non-request contact who names
+    /// itself as admin and includes this Mac. Never creates contacts.
+    private func receiveRoomRoster(_ payload: SecurePayload, from info: SessionInfo) {
+        guard info.trust == .pinned, let roster = payload.roster, let roomID = payload.conversationID,
+              roster.adminID == info.deviceID,
+              roster.members.count <= RosterReducer.maxMembers,
+              roster.members.contains(where: { $0.deviceID == identity.deviceID }),
+              roster.members.first(where: { $0.deviceID == info.deviceID })?.publicKey == info.publicKey,
+              conversations?.conversation(roomID) == nil else { return }
+        let endsAt = roster.durationSeconds.map { clock().addingTimeInterval(TimeInterval($0)) }
+        rooms?.insert(Room(id: roomID, creatorID: info.deviceID, title: roster.title,
+                           members: roster.members, endsAt: endsAt))
+    }
+
+    /// Sends a room payload live to one member over a session whose key
+    /// equals the member's roster key. Dials if the member is visible.
+    @discardableResult
+    func sendRoom(_ payload: SecurePayload, to member: RosterMember) async -> Bool {
+        guard member.deviceID != identity.deviceID else { return true }
+        if let info = sessions.values.first(where: {
+            $0.deviceID == member.deviceID && $0.publicKey == member.publicKey && $0.trust != .refused
+        }) {
+            guard info.has(.rooms) else { return false }
+            return await transport.send(payload, toPeer: info.peerID)
+        }
+        let peerID = Identity.fingerprint(member.publicKey)
+        if presence.contains(where: { $0.peerID == peerID }) {
+            await transport.dial(peerID: peerID)
+        }
+        return false
+    }
+
+    /// Whether a live session proves the room creator's roster key.
+    func isConnected(to member: RosterMember) -> Bool {
+        sessions.values.contains { $0.deviceID == member.deviceID && $0.publicKey == member.publicKey }
+    }
+
+    /// Every second: end rooms past their time or whose creator has been
+    /// gone 30 s.
+    func roomTick() {
+        rooms?.tick(now: clock(), localDeviceID: identity.deviceID) { room in
+            guard let creator = room.member(room.creatorID) else { return false }
+            return self.isConnected(to: creator)
+        }
     }
 
     // MARK: - Timers

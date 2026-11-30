@@ -24,6 +24,7 @@ final class ConversationService {
     let router: MessageRouter
     let attachments: AttachmentStore
     weak var ui: UIEventSink?
+    weak var rooms: RoomStore?
     var clock: () -> Date = Date.init
 
     private var lastTypingSentAt: [UUID: Date] = [:]
@@ -616,5 +617,82 @@ final class ConversationService {
 
     private func save() {
         try? context.save()
+    }
+
+    // MARK: - Rooms (Technical Plan §9, design item 46)
+
+    struct RoomCreation {
+        let id: UUID
+        /// Chosen contacts that can't join (no `rooms` capability).
+        let needsUpdate: [String]
+    }
+
+    /// Creates a room in memory and sends its roster live to each chosen
+    /// contact that has the `rooms` capability. Nothing is written to disk.
+    @discardableResult
+    func createRoom(title: String = "Room", members: [String], durationSeconds: Int?) async -> RoomCreation? {
+        guard let rooms else { return nil }
+        let chosen = Array(Set(members.filter { $0 != me })).sorted().prefix(Self.maxGroupOthers)
+        var roster = [RosterMember(deviceID: me, publicKey: identity.publicKey, name: identity.displayName)]
+        var needsUpdate: [String] = []
+        for deviceID in chosen {
+            guard let contact = contact(deviceID), !contact.isRequest else { continue }
+            let caps = router.session(forDevice: deviceID)?.caps ?? contact.caps
+            guard caps.contains(Capability.rooms.rawValue) else {
+                needsUpdate.append(contact.displayName)
+                continue
+            }
+            roster.append(RosterMember(deviceID: deviceID, publicKey: contact.publicKey,
+                                       name: contact.deviceName ?? contact.displayName))
+        }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = UUID()
+        let room = Room(id: id, creatorID: me, title: trimmed.isEmpty ? "Room" : trimmed, members: roster,
+                        endsAt: durationSeconds.map { clock().addingTimeInterval(TimeInterval($0)) })
+        rooms.insert(room)
+        let payload = SecurePayload(kind: .roster, conversationID: id, epoch: 1,
+                                    roster: RosterPayload(epoch: 1, title: room.title, adminID: me, isRoom: true,
+                                                          durationSeconds: durationSeconds, members: roster))
+        for member in roster where member.deviceID != me {
+            await router.sendRoom(payload, to: member)
+        }
+        return RoomCreation(id: id, needsUpdate: needsUpdate)
+    }
+
+    /// Text only, live only, never acked. A member with no session marks
+    /// the message "not delivered".
+    @discardableResult
+    func sendRoomMessage(_ text: String, in roomID: UUID) async -> RoomMessage? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let rooms, let room = rooms.rooms[roomID],
+              let message = rooms.append(text: trimmed, from: me, to: roomID, now: clock()) else { return nil }
+        let payload = SecurePayload(kind: .message, id: message.id, text: trimmed,
+                                    conversationID: roomID, lamport: message.lamport)
+        var delivered = true
+        for member in room.members where member.deviceID != me {
+            let sent = await router.sendRoom(payload, to: member)
+            if !sent { delivered = false }
+        }
+        if !delivered { rooms.markNotDelivered(message.id, in: roomID) }
+        return rooms.rooms[roomID]?.messages.first { $0.id == message.id }
+    }
+
+    /// The creator ends the room for everyone; anyone else just leaves it here.
+    func endRoom(_ roomID: UUID) async {
+        guard let rooms, let room = rooms.end(roomID) else { return }
+        guard room.creatorID == me else { return }
+        let payload = SecurePayload(kind: .roomEnd, conversationID: roomID)
+        for member in room.members where member.deviceID != me {
+            await router.sendRoom(payload, to: member)
+        }
+    }
+
+    /// On quit: end the rooms this Mac created, then forget all rooms.
+    func endAllRooms() async {
+        guard let rooms else { return }
+        for room in rooms.sortedRooms where room.creatorID == me {
+            await endRoom(room.id)
+        }
+        rooms.removeAll()
     }
 }

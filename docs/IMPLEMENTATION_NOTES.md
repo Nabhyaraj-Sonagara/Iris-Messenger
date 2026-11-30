@@ -1,4 +1,4 @@
-# LanLink v2 — implementation notes (Phases 0–3)
+# LanLink v2 — implementation notes (Phases 0–6)
 
 How the code differs from `docs/designs/lanlink-v2.md`, and what is left
 for the author. Items are numbered as in the design's Detailed
@@ -31,7 +31,10 @@ durable outbox of item 35 is there from the start. Consequences:
 | 23 | `scripts/make_icon.swift` | `scripts/make_icon.py` (Pillow) | the icon was drawn in the Linux build container; the PNGs are committed. |
 | 30 | tag check reads `.targets.LanLink.settings.base.MARKETING_VERSION` | reads `.settings.base.MARKETING_VERSION` | the version moved to project-level settings so both targets share it. |
 | 38 | `leave` for every member | the admin can't leave (`GroupError.adminCannotLeave`) | the design doesn't say who becomes admin. |
-| 41 | sidebar switch for the radar | not built | Phase 6. |
+| 43 | `Command.isAvailable` | `unavailableReason` (nil = available) | the palette shows why a command is greyed out. |
+| 43 | `TrustActions.startVerify`; `CommandContext` with 4 fields | no `startVerify` (`/verify` opens the sheet); the context also carries the open room, the live session's peer ID, verify state and whether requests exist | needed to decide `/room end`, `/verify`, `/key` and `/requests` availability. The real actions are `LiveActions` in `LanLink/Commands/AppServices.swift`. |
+| 46 | `createRoom(...) -> UUID` | `async -> RoomCreation?` (ID plus who "needs update") | the roster is sent live before returning. |
+| 46 | Room option in the group composer | `/room` and the ⌘K palette only | one way in is enough for now. |
 
 ## Left for the author
 

@@ -53,7 +53,65 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        @Bindable var viewModel = viewModel
+        VStack(spacing: 0) {
+            Picker("View", selection: $viewModel.sidebarMode) {
+                Text("List").tag(SidebarMode.list)
+                Text("Radar").tag(SidebarMode.radar)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            if viewModel.sidebarMode == .radar {
+                RadarView()
+            } else {
+                list
+            }
+        }
+        .navigationTitle("LanLink")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    showingComposer = true
+                } label: {
+                    Label("New Group", systemImage: "person.3")
+                }
+                .help("Start a group chat with your contacts")
+                Button {
+                    showingAddSheet = true
+                } label: {
+                    Label("Connect by IP", systemImage: "plus")
+                }
+                .help("Connect to a Mac by IP address when discovery is blocked")
+            }
+        }
+        .sheet(isPresented: $showingAddSheet) { AddDeviceView() }
+        .sheet(isPresented: $showingComposer) { ConversationComposerView() }
+        .sheet(isPresented: $showingRequests) { RequestsView() }
+        .alert("Rename", isPresented: $isRenaming) {
+            TextField("Alias", text: $renameText, prompt: Text("John's MacBook"))
+            Button("Save") {
+                if let target = renameTarget { viewModel.rename(target, to: renameText) }
+                renameTarget = nil
+            }
+            Button("Cancel", role: .cancel) { renameTarget = nil }
+        } message: {
+            Text("Give this Mac a friendly name.")
+        }
+        .safeAreaInset(edge: .bottom) { footer }
+    }
+
+    private var list: some View {
         List(selection: $selection) {
+            if !viewModel.rooms.rooms.isEmpty {
+                Section("Rooms") {
+                    ForEach(viewModel.rooms.sortedRooms) { room in
+                        Label(room.title, systemImage: "timer")
+                            .tag(room.id)
+                    }
+                }
+            }
             if !visibleConversations.isEmpty {
                 Section("Chats") {
                     ForEach(visibleConversations) { conversation in
@@ -86,37 +144,6 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("LanLink")
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    showingComposer = true
-                } label: {
-                    Label("New Group", systemImage: "person.3")
-                }
-                .help("Start a group chat with your contacts")
-                Button {
-                    showingAddSheet = true
-                } label: {
-                    Label("Connect by IP", systemImage: "plus")
-                }
-                .help("Connect to a Mac by IP address when discovery is blocked")
-            }
-        }
-        .sheet(isPresented: $showingAddSheet) { AddDeviceView() }
-        .sheet(isPresented: $showingComposer) { ConversationComposerView() }
-        .sheet(isPresented: $showingRequests) { RequestsView() }
-        .alert("Rename", isPresented: $isRenaming) {
-            TextField("Alias", text: $renameText, prompt: Text("John's MacBook"))
-            Button("Save") {
-                if let target = renameTarget { viewModel.rename(target, to: renameText) }
-                renameTarget = nil
-            }
-            Button("Cancel", role: .cancel) { renameTarget = nil }
-        } message: {
-            Text("Give this Mac a friendly name.")
-        }
-        .safeAreaInset(edge: .bottom) { footer }
     }
 
     @ViewBuilder

@@ -31,6 +31,13 @@ final class LanLinkViewModel: UIEventSink {
     }
     /// The peer ID VerifyView is shown for.
     var verifySheetPeerID: String?
+    /// Sheets opened by commands (Phase 4).
+    var activeSheet: Sheet?
+    /// List or radar (Phase 6).
+    var sidebarMode: SidebarMode = .list
+    var paletteVisible = false
+    /// Set by `ChatView` when `/send` asks for the file picker.
+    var filePickerRequest = 0
 
     // MARK: Dependencies
 
@@ -38,13 +45,16 @@ final class LanLinkViewModel: UIEventSink {
     @ObservationIgnored let router: MessageRouter
     @ObservationIgnored let conversations: ConversationService
     @ObservationIgnored let attachments: AttachmentStore
+    @ObservationIgnored let rooms: RoomStore
+    @ObservationIgnored var services: AppServices?
     @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
     @ObservationIgnored private var errorClearTask: Task<Void, Never>?
     @ObservationIgnored private var typingExpiry: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var activeObserver: NSObjectProtocol?
 
     init(identity: Identity, router: MessageRouter, conversations: ConversationService,
-         attachments: AttachmentStore) {
+         attachments: AttachmentStore, rooms: RoomStore) {
+        self.rooms = rooms
         self.identity = identity
         self.router = router
         self.conversations = conversations
@@ -246,6 +256,93 @@ final class LanLinkViewModel: UIEventSink {
 
     func leave(_ group: Conversation) {
         do { try conversations.leave(group) } catch { showError("The admin can't leave the group yet.") }
+    }
+
+    // MARK: - Commands (Phase 4)
+
+    /// What commands see for the current selection.
+    func commandContext() -> CommandContext? {
+        guard let services else { return nil }
+        var context = CommandContext(services: services)
+        context.hasRequests = !conversations.requests().isEmpty
+        guard let id = selectedConversationID else { return context }
+        if let room = rooms.rooms[id] {
+            context.roomID = id
+            context.isRoomCreator = room.creatorID == localDeviceID
+            return context
+        }
+        guard let conversation = conversations.conversation(id) else { return context }
+        context.conversation = conversation
+        if conversation.isGroup {
+            context.isAdmin = conversation.adminID == localDeviceID
+            context.anyMemberOnline = conversation.memberIDs.contains {
+                $0 != localDeviceID && router.isOnline(deviceID: $0)
+            }
+        } else if let deviceID = conversations.peerDeviceID(of: conversation) {
+            context.contact = conversations.contact(deviceID)
+            context.peerOnline = router.deliverableSession(for: deviceID, group: false) != nil
+            let session = router.session(forDevice: deviceID)
+            context.sessionPeerID = session?.peerID
+            if let peerID = session?.peerID { context.verifyDone = router.verifications[peerID] == .done }
+        }
+        return context
+    }
+
+    /// Runs a command and applies its effect. Returns `true` if it ran.
+    @discardableResult
+    func run(_ command: Command, argument: String = "") -> Bool {
+        guard let context = commandContext() else { return false }
+        apply(CommandRegistry.run(command, argument: argument, context: context))
+        return command.isAvailable(context)
+    }
+
+    /// "/whisper hi" typed in the chat input. Returns `false` if the line is
+    /// not a known command (it is then sent as text).
+    func runSlashLine(_ line: String) -> Bool {
+        guard let parsed = CommandRegistry.parse(line) else { return false }
+        run(parsed.0, argument: parsed.1)
+        return true
+    }
+
+    func apply(_ effect: CommandEffect) {
+        switch effect {
+        case .none:
+            break
+        case .showError(let text):
+            showError(text)
+        case .openSheet(.verify(let peerID)):
+            verifySheetPeerID = peerID
+        case .openSheet(.filePicker):
+            filePickerRequest += 1
+        case .openSheet(let sheet):
+            activeSheet = sheet
+        case .selectConversation(let id):
+            selectedConversationID = id
+        case .setSidebarMode(let mode):
+            sidebarMode = mode
+        }
+    }
+
+    // MARK: - Rooms (Phase 5)
+
+    func createRoom(title: String, members: [String], durationSeconds: Int?) {
+        Task {
+            guard let created = await conversations.createRoom(title: title, members: members,
+                                                               durationSeconds: durationSeconds) else { return }
+            selectedConversationID = created.id
+            if !created.needsUpdate.isEmpty {
+                showError("Can't join (needs update): \(created.needsUpdate.joined(separator: ", "))")
+            }
+        }
+    }
+
+    func sendRoomMessage(_ text: String, in roomID: UUID) {
+        Task { _ = await conversations.sendRoomMessage(text, in: roomID) }
+    }
+
+    func endRoom(_ roomID: UUID) {
+        if selectedConversationID == roomID { selectedConversationID = nil }
+        Task { await conversations.endRoom(roomID) }
     }
 
     // MARK: - Display helpers
