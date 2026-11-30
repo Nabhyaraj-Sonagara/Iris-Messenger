@@ -136,7 +136,7 @@ final class LanLinkViewModel: UIEventSink {
 
     func sendFiles(_ urls: [URL], whisper: Bool, in conversationID: UUID) {
         for url in urls {
-            Task { await conversations.sendFile(url: url, whisper: whisper, in: conversationID) }
+            Task { _ = await conversations.sendFile(url: url, whisper: whisper, in: conversationID) }
         }
     }
 
