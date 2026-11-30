@@ -139,8 +139,10 @@ final class SessionManager: SessionTransport, @unchecked Sendable {
                         guard let connection else { processed?(false); return false }
                         return connection.send(payload, whenProcessed: processed)
                     },
-                    completion: { [weak self] result in
-                        self?.streamers[id] = nil
+                    completion: { result in
+                        // Runs once; finish() drops the closure, so this
+                        // short-lived strong reference doesn't leak.
+                        self.streamers[id] = nil
                         done.resume(returning: result)
                     })
                 let events = self.continuation
