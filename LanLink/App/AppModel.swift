@@ -90,10 +90,10 @@ final class AppModel {
         router.ui = viewModel
         router.rooms = rooms
         let actions = LiveActions(conversations: conversations, router: router)
-        let context = container.mainContext
+        let mainContext = container.mainContext
         viewModel.services = AppServices(
             chat: actions, trust: actions, updates: updater ?? NoUpdates(),
-            contacts: { (try? context.fetch(FetchDescriptor<Contact>())) ?? [] })
+            contacts: { (try? mainContext.fetch(FetchDescriptor<Contact>())) ?? [] })
         await session.setFileApprover(router)
         router.start()
         do {
