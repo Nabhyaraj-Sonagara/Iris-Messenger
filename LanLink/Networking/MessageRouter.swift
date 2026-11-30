@@ -502,11 +502,7 @@ final class MessageRouter: FileApprover {
     }
 
     private func handleAck(_ payload: SecurePayload, from info: SessionInfo) {
-        let id: UUID? = payload.id
-        let recipient = info.deviceID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate {
-            $0.messageID == id && $0.recipientID == recipient
-        }))
+        let rows = fetchRows(Queries.outbox(messageID: payload.id, recipient: info.deviceID))
         guard !rows.isEmpty else { return }
         for row in rows where row.state.isOpen { row.state = .acked }
         save()
@@ -589,10 +585,7 @@ final class MessageRouter: FileApprover {
 
     /// Cancels this Mac's open rows to `deviceID` in a conversation.
     func cancelRows(to deviceID: String, in groupID: UUID) {
-        let conversationID: UUID? = groupID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate {
-            $0.recipientID == deviceID && $0.conversationID == conversationID
-        }))
+        let rows = fetchRows(Queries.outbox(recipient: deviceID, conversationID: groupID))
         var touched: Set<UUID> = []
         for row in rows where row.state.isOpen {
             row.state = .cancelled
@@ -603,16 +596,13 @@ final class MessageRouter: FileApprover {
     }
 
     func cancelAllRows(in groupID: UUID) {
-        let conversationID: UUID? = groupID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate {
-            $0.conversationID == conversationID
-        }))
+        let rows = fetchRows(Queries.outbox(conversationID: groupID))
         for row in rows where row.state.isOpen { row.state = .cancelled }
         save()
     }
 
     func deleteRows(to deviceID: String) {
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.recipientID == deviceID }))
+        let rows = fetchRows(Queries.outbox(recipient: deviceID))
         for row in rows { context.delete(row) }
         save()
     }
@@ -637,9 +627,7 @@ final class MessageRouter: FileApprover {
     }
 
     private func openRows(for deviceID: String) -> [OutboxItem] {
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(
-            predicate: #Predicate { $0.recipientID == deviceID },
-            sortBy: [SortDescriptor(\.createdAt)]))
+        let rows = fetchRows(Queries.outbox(recipient: deviceID))
         return rows.filter { $0.state.isOpen }
     }
 
@@ -724,8 +712,7 @@ final class MessageRouter: FileApprover {
     func recomputeStatus(messageID: UUID?) {
         guard let messageID, let message = fetchMessages(id: messageID).first,
               message.senderID == identity.deviceID else { return }
-        let optionalID: UUID? = messageID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.messageID == optionalID }))
+        let rows = fetchRows(Queries.outbox(messageID: messageID))
         guard !rows.isEmpty else { return }
         let live = rows.filter { $0.state != .cancelled }
         let status: MessageStatus
@@ -746,8 +733,7 @@ final class MessageRouter: FileApprover {
     }
 
     func deliverySummary(for messageID: UUID) -> DeliverySummary {
-        let optionalID: UUID? = messageID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.messageID == optionalID }))
+        let rows = fetchRows(Queries.outbox(messageID: messageID))
         var summary = DeliverySummary()
         for row in rows where row.state != .cancelled {
             summary.total += 1
@@ -789,8 +775,7 @@ final class MessageRouter: FileApprover {
 
     private func pause(_ groupID: UUID) {
         pausedGroups.insert(groupID)
-        let optionalID: UUID? = groupID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.conversationID == optionalID }))
+        let rows = fetchRows(Queries.outbox(conversationID: groupID))
         for row in rows where row.state == .waiting || row.state == .sent || row.state == .needsUpdate {
             if row.kind == .message || row.kind == .file { row.state = .blocked }
         }
@@ -799,8 +784,7 @@ final class MessageRouter: FileApprover {
 
     private func resume(_ groupID: UUID) {
         guard pausedGroups.remove(groupID) != nil else { return }
-        let optionalID: UUID? = groupID
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.conversationID == optionalID }))
+        let rows = fetchRows(Queries.outbox(conversationID: groupID))
         var recipients: Set<String> = []
         for row in rows where row.state == .blocked {
             row.state = .waiting
@@ -816,8 +800,7 @@ final class MessageRouter: FileApprover {
     }
 
     private func resetBlockedRows() {
-        let blocked = OutboxState.blocked.rawValue
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.stateRaw == blocked }))
+        let rows = fetchRows(Queries.outbox(state: .blocked))
         for row in rows { row.state = .waiting }
         save()
     }
@@ -826,11 +809,7 @@ final class MessageRouter: FileApprover {
 
     /// Every 30 s: dial contacts with waiting rows (Bonjour or last address).
     func reconnectTick() async {
-        let waiting = OutboxState.waiting.rawValue
-        let sent = OutboxState.sent.rawValue
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate {
-            $0.stateRaw == waiting || $0.stateRaw == sent
-        }))
+        let rows = fetchRows(Queries.outbox(state: .waiting, or: .sent))
         for deviceID in Set(rows.map(\.recipientID)) {
             if deliverableSession(for: deviceID, group: true) != nil {
                 await flush(deviceID: deviceID)
@@ -848,7 +827,7 @@ final class MessageRouter: FileApprover {
     /// Rows older than 7 days become `expired`.
     func expireRows() {
         let cutoff = clock().addingTimeInterval(-Self.outboxLifetime)
-        let rows = fetchRows(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.createdAt < cutoff }))
+        let rows = fetchRows(Queries.outbox(createdBefore: cutoff))
         var touched: Set<UUID> = []
         for row in rows where row.state.isOpen {
             row.state = .expired
@@ -868,16 +847,15 @@ final class MessageRouter: FileApprover {
     }
 
     func fetchContact(_ deviceID: String) -> Contact? {
-        let descriptor = FetchDescriptor<Contact>(predicate: #Predicate { $0.deviceID == deviceID })
-        return (try? context.fetch(descriptor))?.first
+        (try? context.fetch(Queries.contact(deviceID)))?.first
     }
 
     private func fetchMessages(id: UUID) -> [Message] {
-        (try? context.fetch(FetchDescriptor<Message>(predicate: #Predicate { $0.id == id }))) ?? []
+        (try? context.fetch(Queries.messages(id: id))) ?? []
     }
 
     private func fetchRow(_ id: UUID) -> OutboxItem? {
-        (try? context.fetch(FetchDescriptor<OutboxItem>(predicate: #Predicate { $0.id == id })))?.first
+        (try? context.fetch(Queries.outbox(id: id)))?.first
     }
 
     private func fetchRows(_ descriptor: FetchDescriptor<OutboxItem>) -> [OutboxItem] {

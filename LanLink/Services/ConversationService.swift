@@ -42,20 +42,19 @@ final class ConversationService {
     // MARK: - Lookups
 
     func conversation(_ id: UUID) -> Conversation? {
-        (try? context.fetch(FetchDescriptor<Conversation>(predicate: #Predicate { $0.id == id })))?.first
+        (try? context.fetch(Queries.conversation(id)))?.first
     }
 
     func contact(_ deviceID: String) -> Contact? {
-        (try? context.fetch(FetchDescriptor<Contact>(predicate: #Predicate { $0.deviceID == deviceID })))?.first
+        (try? context.fetch(Queries.contact(deviceID)))?.first
     }
 
     func message(_ id: UUID) -> Message? {
-        (try? context.fetch(FetchDescriptor<Message>(predicate: #Predicate { $0.id == id })))?.first
+        (try? context.fetch(Queries.messages(id: id)))?.first
     }
 
     func messages(in conversationID: UUID) -> [Message] {
-        let descriptor = FetchDescriptor<Message>(predicate: #Predicate { $0.conversationID == conversationID })
-        return Ordering.sorted((try? context.fetch(descriptor)) ?? [])
+        Ordering.sorted((try? context.fetch(Queries.messages(in: conversationID))) ?? [])
     }
 
     func isGroup(_ id: UUID) -> Bool { conversation(id)?.isGroup == true }
@@ -67,8 +66,7 @@ final class ConversationService {
 
     /// Groups (not removed) whose roster on this Mac includes `deviceID`.
     func groups(sharedWith deviceID: String) -> [Conversation] {
-        let group = ConversationKind.group.rawValue
-        let all = (try? context.fetch(FetchDescriptor<Conversation>(predicate: #Predicate { $0.kindRaw == group }))) ?? []
+        let all = (try? context.fetch(Queries.conversations(kind: .group))) ?? []
         return all.filter { !$0.removedSelf && $0.memberIDs.contains(deviceID) }
     }
 
@@ -192,9 +190,7 @@ final class ConversationService {
     }
 
     func requests() -> [Contact] {
-        let descriptor = FetchDescriptor<Contact>(predicate: #Predicate { $0.isRequest == true },
-                                                  sortBy: [SortDescriptor(\.createdAt)])
-        return ((try? context.fetch(descriptor)) ?? []).filter {
+        return ((try? context.fetch(Queries.requestContacts())) ?? []).filter {
             $0.introducedBy == nil || conversation(Conversation.directID(me, $0.deviceID)) != nil
         }
     }

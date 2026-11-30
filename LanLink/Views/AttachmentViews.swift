@@ -42,8 +42,12 @@ struct AttachmentThumbnailView: View {
         }
     }
 
+    /// `NSImage` isn't `Sendable`; the decoded image is handed back from
+    /// the background task in a box and only used on the main actor.
+    private struct DecodedImage: @unchecked Sendable { let image: NSImage? }
+
     private static func load(url: URL, maxPixelSize: Int) async -> NSImage? {
-        await Task.detached(priority: .utility) {
+        await Task.detached(priority: .utility) { () -> DecodedImage in
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
@@ -51,9 +55,9 @@ struct AttachmentThumbnailView: View {
             ]
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
-            else { return nil }
-            return NSImage(cgImage: cgImage,
-                           size: NSSize(width: cgImage.width, height: cgImage.height))
-        }.value
+            else { return DecodedImage(image: nil) }
+            return DecodedImage(image: NSImage(cgImage: cgImage,
+                                               size: NSSize(width: cgImage.width, height: cgImage.height)))
+        }.value.image
     }
 }

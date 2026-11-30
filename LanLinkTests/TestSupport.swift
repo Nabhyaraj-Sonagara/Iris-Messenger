@@ -193,7 +193,7 @@ final class Harness {
     func messages(in conversationID: UUID) -> [Message] { service.messages(in: conversationID) }
 
     func rows() -> [OutboxItem] {
-        (try? context.fetch(FetchDescriptor<OutboxItem>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
+        (try? context.fetch(Queries.allOutbox())) ?? []
     }
 
     func message(_ id: UUID) -> Message? { service.message(id) }

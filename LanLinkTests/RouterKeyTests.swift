@@ -197,8 +197,7 @@ final class RouterKeyTests: XCTestCase {
         let other = ana.rekeyed()
         await h.open(other)
         let fresh = ModelContext(h.container)
-        let deviceID = ana.deviceID
-        let contact = try fresh.fetch(FetchDescriptor<Contact>(predicate: #Predicate { $0.deviceID == deviceID })).first
+        let contact = try fresh.fetch(Queries.contact(ana.deviceID)).first
         XCTAssertEqual(contact?.pendingPublicKey, other.publicKey)
         XCTAssertEqual(contact?.publicKey, ana.publicKey)
     }

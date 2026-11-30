@@ -24,8 +24,8 @@ struct ChatView: View {
 
     init(conversationID: UUID) {
         self.conversationID = conversationID
-        _rawMessages = Query(filter: #Predicate<Message> { $0.conversationID == conversationID })
-        _conversationMatches = Query(filter: #Predicate<Conversation> { $0.id == conversationID })
+        _rawMessages = Query(filter: Queries.messagePredicate(conversationID))
+        _conversationMatches = Query(filter: Queries.conversationPredicate(conversationID))
     }
 
     /// Every conversation is ordered by (lamport, senderID, id).
