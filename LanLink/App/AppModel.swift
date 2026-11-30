@@ -46,6 +46,7 @@ final class AppModel {
     }
 
     func boot() async {
+        if Self.writeFixtureStoreIfRequested() { exit(0) }
         guard !booting, services == nil else { return }
         booting = true
         defer { booting = false }
@@ -117,6 +118,38 @@ final class AppModel {
             return
         }
         await boot()
+    }
+
+    /// Release step 11: `--lanlink-write-fixture-store <dir>` writes a v2
+    /// store with 2 contacts and 5 messages into `<dir>` and quits, so the
+    /// first SchemaV2 → V3 migration has a real store to test against.
+    static func writeFixtureStoreIfRequested(arguments: [String] = CommandLine.arguments) -> Bool {
+        guard let index = arguments.firstIndex(of: "--lanlink-write-fixture-store"),
+              arguments.indices.contains(index + 1) else { return false }
+        let paths = AppPaths(base: URL(fileURLWithPath: arguments[index + 1], isDirectory: true))
+        do {
+            let container = try StoreSetup.openContainer(paths: paths)
+            let context = container.mainContext
+            let me = "fixture-local-device"
+            for (n, name) in ["Ana", "Ben"].enumerated() {
+                let deviceID = "fixture-\(name.lowercased())-device"
+                let contact = Contact(deviceID: deviceID, publicKey: Data(repeating: UInt8(n + 1), count: 32),
+                                      deviceName: name)
+                context.insert(contact)
+                let conversation = Conversation(id: Conversation.directID(me, deviceID), kind: .direct,
+                                                memberIDs: [me, deviceID])
+                context.insert(conversation)
+                for i in 0..<(n == 0 ? 3 : 2) {
+                    let message = Message(conversationID: conversation.id, senderID: i % 2 == 0 ? me : deviceID,
+                                          lamport: i + 1, text: "fixture \(name) \(i)", status: .delivered)
+                    context.insert(message)
+                }
+            }
+            try context.save()
+        } catch {
+            FileHandle.standardError.write(Data("fixture store failed: \(error)\n".utf8))
+        }
+        return true
     }
 
     func shutdown() async {

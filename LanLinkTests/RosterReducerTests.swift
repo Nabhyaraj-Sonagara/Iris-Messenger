@@ -11,7 +11,7 @@ final class RosterReducerTests: XCTestCase {
     private func context(sender: String = "admin", key: Data? = nil, isContact: Bool = true, pinned: Data? = nil,
                          current: (Int, String, [String])? = nil) -> RosterContext {
         RosterContext(senderDeviceID: sender, senderSessionKey: key ?? adminKey, senderIsContact: isContact,
-                      pinnedAdminKey: pinned, current: current.map { ($0.0, $0.1, $0.2) }, localDeviceID: "me")
+                      pinnedAdminKey: pinned, current: current.map { (epoch: $0.0, adminID: $0.1, memberIDs: $0.2) }, localDeviceID: "me")
     }
 
     func testRejectionsInOrder() {

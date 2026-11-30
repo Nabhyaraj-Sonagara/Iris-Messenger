@@ -545,7 +545,7 @@ final class ConversationService {
             senderSessionKey: session.publicKey,
             senderIsContact: sender != nil && sender?.isRequest == false && session.trust == .pinned,
             pinnedAdminKey: existing?.adminID.flatMap { contact($0)?.publicKey },
-            current: existing.map { ($0.epoch, $0.adminID ?? "", $0.memberIDs) },
+            current: existing.map { (epoch: $0.epoch, adminID: $0.adminID ?? "", memberIDs: $0.memberIDs) },
             localDeviceID: me)
         let decision = RosterReducer.apply(roster, rosterContext)
         let adminName = sender?.displayName ?? "The admin"
