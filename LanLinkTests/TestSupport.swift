@@ -46,8 +46,8 @@ final class FakeTransport: SessionTransport {
     var fileResult: FileSendResult = .delivered
     var approver: FileApprover?
     /// Called on `dial` / `connect`, e.g. to emit `sessionOpened`.
-    var onDial: ((String) -> Void)?
-    var onConnect: ((String) -> Void)?
+    var onDial: (@MainActor (String) -> Void)?
+    var onConnect: (@MainActor (String) -> Void)?
 
     init() {
         (events, continuation) = AsyncStream.makeStream(of: NetworkEvent.self)

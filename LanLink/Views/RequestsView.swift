@@ -7,8 +7,7 @@ struct RequestsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(LanLinkViewModel.self) private var viewModel
     @Environment(\.localDeviceID) private var localDeviceID
-    @Query(filter: #Predicate<Contact> { $0.isRequest == true }, sort: \Contact.createdAt)
-    private var requests: [Contact]
+    @Query(sort: \Contact.createdAt) private var contacts: [Contact]
     @Query private var messages: [Message]
 
     var body: some View {
@@ -33,7 +32,7 @@ struct RequestsView: View {
     }
 
     private var visibleRequests: [Contact] {
-        requests.filter { !firstMessages(of: $0).isEmpty || $0.introducedBy == nil }
+        contacts.filter { $0.isRequest }.filter { !firstMessages(of: $0).isEmpty || $0.introducedBy == nil }
     }
 
     private func firstMessages(of request: Contact) -> [Message] {

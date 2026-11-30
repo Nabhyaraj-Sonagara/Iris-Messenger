@@ -5,8 +5,9 @@ import SwiftData
 struct ConversationComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(LanLinkViewModel.self) private var viewModel
-    @Query(filter: #Predicate<Contact> { $0.isRequest == false }, sort: \Contact.createdAt)
-    private var contacts: [Contact]
+    @Query(sort: \Contact.createdAt) private var allContacts: [Contact]
+
+    private var contacts: [Contact] { allContacts.filter { !$0.isRequest } }
 
     @State private var title = ""
     @State private var selected: Set<String> = []
