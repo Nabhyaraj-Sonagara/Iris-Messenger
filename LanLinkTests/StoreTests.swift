@@ -5,13 +5,13 @@ import SwiftData
 final class StoreTests: XCTestCase {
     var paths: AppPaths!
 
-    override func setUp() {
+    override func setUp() async throws {
         paths = AppPaths(base: FileManager.default.temporaryDirectory
             .appendingPathComponent("StoreTests-\(UUID())", isDirectory: true))
-        try? FileManager.default.createDirectory(at: paths.base, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: paths.base, withIntermediateDirectories: true)
     }
 
-    override func tearDown() {
+    override func tearDown() async throws {
         try? FileManager.default.removeItem(at: paths.base)
     }
 

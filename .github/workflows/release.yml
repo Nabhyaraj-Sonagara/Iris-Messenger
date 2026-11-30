@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: macos-15
+    # Requires the author's approval (Settings → Environments → release).
+    environment: release
+    permissions:
+      contents: write
+    env:
+      SPARKLE_VERSION: "2.6.4"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app
+
+      - name: Tools
+        run: brew install xcodegen create-dmg yq
+
+      - name: Check tag matches MARKETING_VERSION
+        run: |
+          version="$(yq '.settings.base.MARKETING_VERSION' project.yml)"
+          echo "MARKETING_VERSION=$version" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match v$version in project.yml"
+            exit 1
+          fi
+
+      - name: Generate project
+        run: xcodegen generate
+
+      - name: Import signing certificate into a temporary keychain
+        env:
+          SIGNING_CERT_P12: ${{ secrets.SIGNING_CERT_P12 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          KC_PW="$(openssl rand -hex 24)"
+          echo "$SIGNING_CERT_P12" | base64 --decode > cert.p12
+          security create-keychain -p "$KC_PW" build.keychain
+          security set-keychain-settings -lut 3600 build.keychain
+          security unlock-keychain -p "$KC_PW" build.keychain
+          security import cert.p12 -k build.keychain -P "$SIGNING_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PW" build.keychain
+          security list-keychains -d user -s build.keychain login.keychain
+          rm cert.p12
+
+      - name: Archive
+        run: |
+          xcodebuild archive -scheme LanLink -configuration Release \
+            -archivePath build/LanLink.xcarchive \
+            CURRENT_PROJECT_VERSION=$((1000 + GITHUB_RUN_NUMBER))
+
+      - name: Export
+        run: |
+          xcodebuild -exportArchive -archivePath build/LanLink.xcarchive \
+            -exportPath build/export -exportOptionsPlist scripts/ExportOptions.plist
+          codesign --verify --deep --strict build/export/LanLink.app
+
+      - name: DMG
+        run: |
+          create-dmg --volname LanLink --app-drop-link 400 120 \
+            "build/LanLink-$MARKETING_VERSION.dmg" build/export/LanLink.app
+
+      - name: Appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: |
+          curl -fsSL -o sparkle.tar.xz \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          mkdir -p sparkle && tar -xf sparkle.tar.xz -C sparkle
+          mkdir -p build/appcast && cp "build/LanLink-$MARKETING_VERSION.dmg" build/appcast/
+          echo "$SPARKLE_ED_PRIVATE_KEY" | sparkle/bin/generate_appcast --ed-key-file - \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
+            build/appcast
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "build/LanLink-$MARKETING_VERSION.dmg" build/appcast/appcast.xml \
+            --title "LanLink $MARKETING_VERSION" --generate-notes
+
+      - name: Delete temporary keychain
+        if: always()
+        run: security delete-keychain build.keychain || true
