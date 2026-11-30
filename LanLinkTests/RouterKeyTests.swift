@@ -241,4 +241,18 @@ final class RouterKeyTests: XCTestCase {
         await h.router.handle(.payload(peerID: "ghost", Harness.text("boo")))
         XCTAssertNil(h.contact("ghost"))
     }
+
+    func testStartConsumesTheEventStreamAndStops() async throws {
+        h.router.start()
+        h.router.start()   // idempotent
+        h.transport.livePeers.insert(ana.peerID)
+        h.transport.continuation.yield(ana.opened())
+        h.transport.continuation.yield(.payload(peerID: ana.peerID, Harness.text("streamed")))
+        let deadline = Date().addingTimeInterval(2)
+        while h.contact(ana.deviceID) == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(h.contact(ana.deviceID)?.isRequest, true)
+        h.router.stop()
+    }
 }
