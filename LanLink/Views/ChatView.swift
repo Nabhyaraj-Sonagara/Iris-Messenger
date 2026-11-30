@@ -6,72 +6,154 @@ import UniformTypeIdentifiers
 /// input bar floating on glass, live typing indicator, drag-and-drop file
 /// sending, and the signal-strength indicator in the toolbar.
 struct ChatView: View {
-    let mac: String
+    let conversationID: UUID
 
     @Environment(LanLinkViewModel.self) private var viewModel
     @Environment(ThemeManager.self) private var theme
-    @Query private var messages: [Message]
-    @Query private var contactMatches: [Contact]
+    @Environment(\.localDeviceID) private var localDeviceID
+    @Query private var rawMessages: [Message]
+    @Query private var conversationMatches: [Conversation]
+    @Query private var contacts: [Contact]
 
     @State private var draft = ""
     @State private var whisperMode = false
     @State private var showingFileImporter = false
+    @State private var showingGroupInfo = false
     @State private var isDropTargeted = false
     @FocusState private var inputFocused: Bool
 
-    init(mac: String) {
-        self.mac = mac
-        _messages = Query(filter: #Predicate<Message> { $0.peerMAC == mac },
-                          sort: \Message.timestamp)
-        _contactMatches = Query(filter: #Predicate<Contact> { $0.macAddress == mac })
+    init(conversationID: UUID) {
+        self.conversationID = conversationID
+        _rawMessages = Query(filter: #Predicate<Message> { $0.conversationID == conversationID })
+        _conversationMatches = Query(filter: #Predicate<Conversation> { $0.id == conversationID })
     }
 
-    private var contact: Contact? { contactMatches.first }
-    private var presence: PeerPresence? { viewModel.presence[mac] }
-    private var isOnline: Bool { presence?.isOnline == true }
-    private var isPeerTyping: Bool { viewModel.typingPeers.contains(mac) }
+    /// Every conversation is ordered by (lamport, senderID, id).
+    private var messages: [Message] { Ordering.sorted(rawMessages) }
+    private var conversation: Conversation? { conversationMatches.first }
+    private var isGroup: Bool { conversation?.isGroup == true }
+    private var isReadOnly: Bool { conversation?.removedSelf == true }
+
+    private var peerDeviceID: String? {
+        guard let conversation, !conversation.isGroup else { return nil }
+        return conversation.memberIDs.first { $0 != localDeviceID }
+    }
+
+    private var peerContact: Contact? {
+        guard let peerDeviceID else { return nil }
+        return contacts.first { $0.deviceID == peerDeviceID }
+    }
+
+    /// Group members (or the direct peer) with a pending key.
+    private var pendingKeyContacts: [Contact] {
+        let members = Set(conversation?.memberIDs ?? [])
+        return contacts.filter { members.contains($0.deviceID) && $0.pendingPublicKey != nil }
+    }
+
+    private var presence: PeerPresence? { peerDeviceID.flatMap { viewModel.presence(forDevice: $0) } }
+    private var isOnline: Bool {
+        guard let conversation else { return false }
+        if conversation.isGroup {
+            return conversation.memberIDs.contains { $0 != localDeviceID && viewModel.isOnline(deviceID: $0) }
+        }
+        return peerDeviceID.map { viewModel.isOnline(deviceID: $0) } ?? false
+    }
+    private var typingNames: [String] { viewModel.typingNames(in: conversationID) }
 
     private var title: String {
-        contact?.displayName ?? presence?.name ?? "Device \(mac)"
+        conversation.map { viewModel.title(of: $0) } ?? "Chat"
     }
 
     private var subtitle: String {
-        isPeerTyping ? "typing…" : "\(mac) · \(isOnline ? "Online" : "Offline")"
+        if !typingNames.isEmpty { return "\(typingNames.joined(separator: ", ")) typing…" }
+        if isReadOnly { return "You're no longer in this group" }
+        if let conversation, conversation.isGroup {
+            return "\(conversation.memberIDs.count) members"
+        }
+        let verified = peerContact?.trust == .verified ? "Verified · " : ""
+        return verified + (isOnline ? "Online" : "Offline")
     }
 
     var body: some View {
         messageList
-            .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
+            .safeAreaInset(edge: .top, spacing: 0) { keyBanners }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if isReadOnly { readOnlyBar } else { inputBar }
+            }
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar {
-                if viewModel.trustWarnings.contains(mac) {
+                if let peerDeviceID {
                     ToolbarItem(placement: .primaryAction) {
-                        Image(systemName: "exclamationmark.shield.fill")
-                            .foregroundStyle(.red)
-                            .help("This device's encryption key changed since you first talked to it. It may not be the same machine.")
+                        Button {
+                            viewModel.verify(deviceID: peerDeviceID)
+                        } label: {
+                            Image(systemName: peerContact?.trust == .verified
+                                  ? "checkmark.shield.fill" : "shield")
+                        }
+                        .help("Verify this Mac with a safety code (/verify)")
                     }
                 }
-                ToolbarItem(placement: .primaryAction) {
-                    SignalStrengthView(presence: presence)
+                if isGroup {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { showingGroupInfo = true } label: { Image(systemName: "info.circle") }
+                            .help("Group members")
+                    }
+                } else {
+                    ToolbarItem(placement: .primaryAction) {
+                        SignalStrengthView(presence: presence)
+                    }
                 }
+            }
+            .sheet(isPresented: $showingGroupInfo) {
+                if let conversation { GroupInfoView(group: conversation) }
             }
             .onAppear { inputFocused = true }
             .onChange(of: draft) { _, newValue in
-                viewModel.draftChanged(newValue, for: mac)
+                viewModel.draftChanged(newValue, in: conversationID)
             }
             .fileImporter(isPresented: $showingFileImporter,
                           allowedContentTypes: [.item],
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result {
-                    viewModel.sendFiles(urls, whisper: whisperMode, to: mac)
+                    viewModel.sendFiles(urls, whisper: whisperMode, in: conversationID)
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                viewModel.sendFiles(urls, whisper: whisperMode, to: mac)
+                guard !isReadOnly else { return false }
+                viewModel.sendFiles(urls, whisper: whisperMode, in: conversationID)
                 return true
             } isTargeted: { isDropTargeted = $0 }
             .overlay { dropOverlay }
+    }
+
+    @ViewBuilder
+    private var keyBanners: some View {
+        if !pendingKeyContacts.isEmpty {
+            VStack(spacing: 4) {
+                ForEach(pendingKeyContacts) { contact in
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.shield.fill").foregroundStyle(.orange)
+                        Text("\(contact.displayName) may have a new key. Run /verify to check.")
+                            .font(.callout)
+                        Spacer()
+                        Button("Verify") { viewModel.verify(deviceID: contact.deviceID) }
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.orange.opacity(0.12))
+        }
+    }
+
+    private var readOnlyBar: some View {
+        Text("This group is read-only. You keep what you already received.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(12)
+            .background(.bar)
     }
 
     // MARK: - Messages
@@ -83,17 +165,21 @@ struct ChatView: View {
                     emptyState
                         .padding(.top, 80)
                 }
-                ForEach(messages) { message in
-                    MessageBubbleView(message: message)
+                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                    MessageBubbleView(message: message,
+                                      isGroup: isGroup,
+                                      showsSender: isGroup && message.senderID != localDeviceID
+                                          && (index == 0 || messages[index - 1].senderID != message.senderID
+                                              || messages[index - 1].isSystem))
                 }
-                if isPeerTyping {
+                if !typingNames.isEmpty {
                     TypingIndicatorBubble()
                 }
             }
             .padding(12)
         }
         .defaultScrollAnchor(.bottom)
-        .animation(.easeInOut(duration: 0.2), value: isPeerTyping)
+        .animation(.easeInOut(duration: 0.2), value: typingNames)
     }
 
     private var emptyState: some View {
@@ -101,7 +187,7 @@ struct ChatView: View {
             Image(systemName: "lock.shield")
                 .font(.largeTitle)
                 .foregroundStyle(.secondary)
-            Text("Messages are end-to-end encrypted.\nOnly this Mac and \(title) can read them.")
+            Text(isGroup ? "Messages are end-to-end encrypted to each member." : "Messages are end-to-end encrypted.\nOnly this Mac and \(title) can read them.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -119,7 +205,7 @@ struct ChatView: View {
                 // "Nudge" — summon the other Mac without sending text:
                 // bounces their menu bar + Dock icon and plays a soft tap.
                 Button {
-                    viewModel.sendNudge(to: mac)
+                    viewModel.sendNudge(in: conversationID)
                 } label: {
                     Image(systemName: "hand.wave.fill")
                 }
@@ -127,7 +213,7 @@ struct ChatView: View {
                 .disabled(!isOnline)
                 .help("Nudge — bounce their menu bar icon to get their attention")
 
-                // Attach: any file up to 100 MB, encrypted like messages.
+                // Attach: up to 100 MB (25 MB in groups), encrypted like messages.
                 Button {
                     showingFileImporter = true
                 } label: {
@@ -203,7 +289,7 @@ struct ChatView: View {
 
     private func send() {
         guard canSend else { return }
-        viewModel.sendMessage(draft, whisper: whisperMode, to: mac)
+        viewModel.send(draft, whisper: whisperMode, in: conversationID)
         draft = ""
     }
 }

@@ -9,7 +9,7 @@ import SwiftUI
 struct SignalStrengthView: View {
     let presence: PeerPresence?
 
-    private var isOnline: Bool { presence?.isOnline == true }
+    private var isOnline: Bool { presence != nil }
     private var latency: TimeInterval? { presence?.latency }
 
     var body: some View {

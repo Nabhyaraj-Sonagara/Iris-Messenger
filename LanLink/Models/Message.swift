@@ -2,78 +2,54 @@ import Foundation
 import SwiftData
 import UniformTypeIdentifiers
 
-/// A single chat message, persisted locally with SwiftData.
-///
-/// Note: message *content* is stored decrypted at rest on the local device
-/// (the E2EE guarantee covers the wire, not the local database — same model
-/// as iMessage/Signal desktop). Nothing here is ever synced to a cloud.
+enum MessageStatus: String, Sendable, CaseIterable {
+    case queued, sent, delivered, failed
+    /// Incoming file still arriving.
+    case receiving
+    /// A file the receiver refused.
+    case refused
+}
+
+/// One chat message. Content is stored decrypted on this Mac only.
+/// `id` is not unique: duplicates are checked in code (Technical Plan §6).
 @Model
 final class Message {
-    /// Stable identity across both peers; the sender generates it and the
-    /// receiver stores the same ID, which also deduplicates redelivery.
-    @Attribute(.unique) var id: UUID
-
-    /// Denormalized copy of the peer's MAC so chat views can run a cheap
-    /// `#Predicate` filter without traversing the relationship.
-    var peerMAC: String
-
+    var id: UUID
+    var conversationID: UUID
+    /// Always a device ID, including this Mac's own.
+    var senderID: String
+    var lamport: Int = 0
     var text: String
-    var isFromMe: Bool
-
-    /// Whisper Mode: the receiver renders this message blurred until the
-    /// mouse hovers directly over the bubble.
-    var isWhisper: Bool
-
+    var isWhisper: Bool = false
     var timestamp: Date
     var statusRaw: String
-    var contact: Contact?
-
-    // ── Attachment (nil on plain text messages) ──
-
-    /// Original file name, shown in the bubble ("IMG_0412.jpeg").
+    var systemEvent: String?
+    var arrivedLate: Bool = false
     var attachmentName: String?
-    /// File name inside the local attachments directory. Stored relative —
-    /// the sandbox container path can change between launches. `nil` while
-    /// an incoming transfer is still assembling (or after it failed).
     var attachmentFile: String?
-    /// Payload size in bytes.
     var attachmentSize: Int?
 
-    enum DeliveryStatus: String {
-        case sending   // queued, waiting for a live encrypted session
-        case sent      // handed to the peer's TCP connection
-        case failed    // no session could be established before the timeout
-    }
-
-    var status: DeliveryStatus {
-        get { DeliveryStatus(rawValue: statusRaw) ?? .sent }
-        set { statusRaw = newValue.rawValue }
-    }
-
-    init(id: UUID = UUID(),
-         peerMAC: String,
-         text: String,
-         isFromMe: Bool,
-         isWhisper: Bool = false,
-         timestamp: Date = Date(),
-         status: DeliveryStatus = .sent) {
+    init(id: UUID = UUID(), conversationID: UUID, senderID: String, lamport: Int,
+         text: String, isWhisper: Bool = false, timestamp: Date = Date(),
+         status: MessageStatus) {
         self.id = id
-        self.peerMAC = peerMAC
+        self.conversationID = conversationID
+        self.senderID = senderID
+        self.lamport = lamport
         self.text = text
-        self.isFromMe = isFromMe
         self.isWhisper = isWhisper
         self.timestamp = timestamp
         self.statusRaw = status.rawValue
     }
-}
 
-extension Message {
+    var status: MessageStatus {
+        get { MessageStatus(rawValue: statusRaw) ?? .sent }
+        set { statusRaw = newValue.rawValue }
+    }
+
+    var isSystem: Bool { systemEvent != nil }
     var isAttachment: Bool { attachmentName != nil }
 
-    /// Resolved on demand against the current container location.
-    var attachmentURL: URL? { attachmentFile.map(AttachmentStore.url(for:)) }
-
-    /// Whether the attachment should render as an inline thumbnail.
     var isImageAttachment: Bool {
         guard let name = attachmentName else { return false }
         let ext = (name as NSString).pathExtension

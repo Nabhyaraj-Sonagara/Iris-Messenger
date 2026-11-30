@@ -1,53 +1,58 @@
 import SwiftUI
 
-/// "Add Device by MAC" — the escape hatch for networks where mDNS/Bonjour
-/// is filtered. The user supplies the peer's MAC (identity) and current IP
-/// (transport); LanLink dials the IP directly on its fixed port and the
-/// E2EE handshake proceeds exactly as it would after discovery.
+/// Connect by IP — for networks where Bonjour is filtered. LanLink dials
+/// the host on port 42424, pins the key from that session (a user
+/// action), and offers `/verify` straight away.
 struct AddDeviceView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(LanLinkViewModel.self) private var viewModel
 
-    @State private var mac = ""
     @State private var host = ""
     @State private var alias = ""
+    @State private var connecting = false
 
-    private var macIsValid: Bool { MACAddress.isValid(mac) }
+    private var hostIsValid: Bool { !host.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
             Form {
                 Section {
-                    TextField("MAC Address", text: $mac,
-                              prompt: Text("A4:83:E7:2B:19:F0"))
+                    TextField("IP address or host name", text: $host, prompt: Text("192.168.1.42"))
                         .font(.system(.body, design: .monospaced))
-                    TextField("IP Address", text: $host,
-                              prompt: Text("192.168.1.42"))
-                        .font(.system(.body, design: .monospaced))
-                    TextField("Alias (optional)", text: $alias,
-                              prompt: Text("John's MacBook"))
+                    TextField("Alias (optional)", text: $alias, prompt: Text("John's MacBook"))
                 } footer: {
-                    Text("Find both on the other Mac in System Settings → Network, or in LanLink's own sidebar footer. The device is saved to your sidebar and dialed directly on port 42424.")
+                    Text("LanLink connects on port 42424. After connecting, compare safety codes with /verify to make sure it's the right Mac.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
+            .disabled(connecting)
 
             Divider()
 
             HStack {
+                if connecting { ProgressView().controlSize(.small) }
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
-                Button("Add Device") {
-                    viewModel.addManualDevice(mac: mac, host: host, alias: alias)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!macIsValid)
+                Button("Connect") { connect() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!hostIsValid || connecting)
             }
             .padding(12)
         }
-        .frame(width: 380, height: 300)
+        .frame(width: 380, height: 250)
+    }
+
+    private func connect() {
+        connecting = true
+        Task {
+            let peerID = await viewModel.connect(toHost: host, alias: alias)
+            connecting = false
+            if let peerID {
+                dismiss()
+                viewModel.verifySheetPeerID = peerID
+            }
+        }
     }
 }

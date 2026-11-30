@@ -1,108 +1,165 @@
 import Foundation
 
-/// LanLink's wire protocol.
+/// LanLink's wire protocol, version 2 (Technical Plan §4).
 ///
-/// Every frame on the TCP stream is:
-///
-///     [4-byte big-endian length][JSON-encoded WirePacket]
-///
-/// Only the two handshake packets (`hello` / `helloAck`) carry plaintext
-/// fields — and those fields are, by definition, public: an identity string
-/// and a Curve25519 *public* key. Every application payload (messages,
-/// nudges, heartbeats) is a `sealed` packet whose body is an AES-GCM blob,
-/// so a network observer cannot even distinguish a nudge from a message
-/// from a ping.
+/// Every frame on the TCP stream is `[4-byte big-endian length][JSON WirePacket]`.
+/// Only `hello` / `helloAck` carry plaintext fields (peer ID, capabilities,
+/// public keys). Everything else, including the device ID and name, is a
+/// `sealed` packet whose body is AES-GCM ciphertext of a `SecurePayload`.
 
-enum PacketType: String, Codable {
-    /// Handshake step 1, initiator → responder. Plaintext identity + public key.
+enum PacketType: String, Codable, Sendable {
     case hello
-    /// Handshake step 2, responder → initiator. Plaintext identity + public key.
     case helloAck
-    /// Everything else: AES-256-GCM ciphertext of a `SecurePayload`.
     case sealed
+    /// A type from a newer build; the packet is skipped.
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = PacketType(rawValue: raw) ?? .unknown
+    }
 }
 
-/// The outer envelope actually written to the socket.
-struct WirePacket: Codable {
+/// The outer envelope written to the socket.
+struct WirePacket: Codable, Sendable {
     let type: PacketType
-    /// Sender's MAC identity (or hashed ID — treated as opaque).
-    let senderMAC: String
-    /// Human-readable device name; present on handshake packets only.
-    let senderName: String?
-    /// Raw Curve25519 public key; present on handshake packets only.
-    let publicKey: Data?
-    /// AES-GCM combined blob (nonce ‖ ciphertext ‖ tag); present on `sealed`.
-    let ciphertext: Data?
+    let peerID: String
+    var proto: Int?
+    var caps: [String]?
+    var staticKey: Data?
+    var ephemeralKey: Data?
+    var ciphertext: Data?
+
+    init(type: PacketType, peerID: String, proto: Int? = nil, caps: [String]? = nil,
+         staticKey: Data? = nil, ephemeralKey: Data? = nil, ciphertext: Data? = nil) {
+        self.type = type
+        self.peerID = peerID
+        self.proto = proto
+        self.caps = caps
+        self.staticKey = staticKey
+        self.ephemeralKey = ephemeralKey
+        self.ciphertext = ciphertext
+    }
+
+    var helloFields: HandshakeV2.HelloFields? {
+        guard let proto, let staticKey, let ephemeralKey else { return nil }
+        return HandshakeV2.HelloFields(proto: proto, caps: caps ?? [], peerID: peerID,
+                                       staticKey: staticKey, ephemeralKey: ephemeralKey)
+    }
 }
 
-/// What lives *inside* the encryption. The kind byte travels encrypted, so
-/// traffic analysis can't classify packets.
-enum PayloadKind: String, Codable {
+/// What lives inside the encryption.
+enum PayloadKind: String, Codable, Sendable {
     case message
     case nudge
     case ping
     case pong
-    /// Peer keyboard activity — drives the "typing…" indicator.
     case typing
-    /// Announces an incoming file: name, size, chunk count.
     case fileStart
-    /// One slice of a file transfer, delivered in order.
     case fileChunk
-    /// A kind this build doesn't recognize (a newer peer). Ignored on
-    /// receipt instead of tearing the session down, so future protocol
-    /// additions stay backward-compatible from here on.
+    case ready
+    case ack
+    case fileReply
+    case roster
+    case epochSync
+    case leave
+    case roomEnd
+    case verifyCommit
+    case verifyNonce
+    case verifyReveal
+    /// A kind from a newer build; skipped on receipt.
     case unknown
 
     init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = PayloadKind(rawValue: raw) ?? .unknown
     }
+
+    var isVerify: Bool {
+        self == .verifyCommit || self == .verifyNonce || self == .verifyReveal
+    }
 }
 
-struct SecurePayload: Codable {
+enum FileDecisionWire: String, Codable, Sendable {
+    case accept, refuse, alreadyHave
+}
+
+struct EpochEntry: Codable, Sendable, Equatable {
+    let conversationID: UUID
+    let epoch: Int
+}
+
+struct RosterMember: Codable, Sendable, Equatable {
+    let deviceID: String
+    let publicKey: Data
+    let name: String
+}
+
+struct RosterPayload: Codable, Sendable, Equatable {
+    let epoch: Int
+    let title: String
+    let adminID: String
+    let isRoom: Bool
+    let durationSeconds: Int?
+    let members: [RosterMember]
+}
+
+struct SecurePayload: Codable, Sendable {
     let kind: PayloadKind
-    /// Message identity (deduplicates redelivery); random for other kinds.
-    /// For file transfers this is the transfer ID shared by the `fileStart`
-    /// header and every `fileChunk` that follows.
+    /// Message ID (dedupe), transfer ID (files), acknowledged ID (`ack`),
+    /// or random for other kinds.
     let id: UUID
-    /// Message body; nil for every other kind.
-    let text: String?
-    /// Whisper Mode flag — encrypted alongside the text so the network
-    /// can't tell whispers apart from normal messages.
-    let isWhisper: Bool
-    /// Sender's clock at transmit time (seconds since 1970). For pings this
-    /// is the value the peer echoes back so the sender can compute RTT.
-    let sentAt: TimeInterval
-    /// Pong only: the `sentAt` of the ping being answered.
-    let echo: TimeInterval?
+    var text: String?
+    var isWhisper: Bool
+    var sentAt: TimeInterval
+    var echo: TimeInterval?
 
-    // ── Attachment transfer (fileStart / fileChunk) ──
-    /// fileStart: the original file name (display only — sanitized on receipt).
-    let fileName: String?
-    /// fileStart: total payload bytes, so the receiver can pre-validate.
-    let fileSize: Int?
-    /// fileStart: how many `fileChunk` packets follow.
-    let totalChunks: Int?
-    /// fileChunk: 0-based position of this slice.
-    let chunkIndex: Int?
-    /// fileChunk: the raw slice bytes (base64 inside the sealed JSON).
-    let chunk: Data?
+    // Files
+    var fileName: String?
+    var fileSize: Int?
+    var totalChunks: Int?
+    var chunkIndex: Int?
+    var chunk: Data?
+    var fileDecision: FileDecisionWire?
 
-    /// typing: true while the peer's draft is non-empty.
-    let isTyping: Bool?
+    var isTyping: Bool?
+
+    // v2
+    /// Absent means the direct chat with the sender.
+    var conversationID: UUID?
+    var lamport: Int?
+    var epoch: Int?
+    var transcript: Data?
+    var deviceID: String?
+    var name: String?
+    var roster: RosterPayload?
+    var epochs: [EpochEntry]?
+    var commit: Data?
+    var nonce: Data?
 
     init(kind: PayloadKind,
-         id: UUID,
-         text: String?,
-         isWhisper: Bool,
-         sentAt: TimeInterval,
-         echo: TimeInterval?,
+         id: UUID = UUID(),
+         text: String? = nil,
+         isWhisper: Bool = false,
+         sentAt: TimeInterval = Date().timeIntervalSince1970,
+         echo: TimeInterval? = nil,
          fileName: String? = nil,
          fileSize: Int? = nil,
          totalChunks: Int? = nil,
          chunkIndex: Int? = nil,
          chunk: Data? = nil,
-         isTyping: Bool? = nil) {
+         fileDecision: FileDecisionWire? = nil,
+         isTyping: Bool? = nil,
+         conversationID: UUID? = nil,
+         lamport: Int? = nil,
+         epoch: Int? = nil,
+         transcript: Data? = nil,
+         deviceID: String? = nil,
+         name: String? = nil,
+         roster: RosterPayload? = nil,
+         epochs: [EpochEntry]? = nil,
+         commit: Data? = nil,
+         nonce: Data? = nil) {
         self.kind = kind
         self.id = id
         self.text = text
@@ -114,45 +171,129 @@ struct SecurePayload: Codable {
         self.totalChunks = totalChunks
         self.chunkIndex = chunkIndex
         self.chunk = chunk
+        self.fileDecision = fileDecision
         self.isTyping = isTyping
+        self.conversationID = conversationID
+        self.lamport = lamport
+        self.epoch = epoch
+        self.transcript = transcript
+        self.deviceID = deviceID
+        self.name = name
+        self.roster = roster
+        self.epochs = epochs
+        self.commit = commit
+        self.nonce = nonce
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, id, text, isWhisper, sentAt, echo
+        case fileName, fileSize, totalChunks, chunkIndex, chunk, fileDecision
+        case isTyping, conversationID, lamport, epoch, transcript, deviceID, name
+        case roster, epochs, commit, nonce
+    }
+
+    /// `kind` and `id` are required; every other field is optional so older
+    /// v2 builds can decode newer payloads.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(PayloadKind.self, forKey: .kind)
+        id = try c.decode(UUID.self, forKey: .id)
+        text = try c.decodeIfPresent(String.self, forKey: .text)
+        isWhisper = try c.decodeIfPresent(Bool.self, forKey: .isWhisper) ?? false
+        sentAt = try c.decodeIfPresent(TimeInterval.self, forKey: .sentAt) ?? 0
+        echo = try c.decodeIfPresent(TimeInterval.self, forKey: .echo)
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName)
+        fileSize = try c.decodeIfPresent(Int.self, forKey: .fileSize)
+        totalChunks = try c.decodeIfPresent(Int.self, forKey: .totalChunks)
+        chunkIndex = try c.decodeIfPresent(Int.self, forKey: .chunkIndex)
+        chunk = try c.decodeIfPresent(Data.self, forKey: .chunk)
+        fileDecision = try c.decodeIfPresent(FileDecisionWire.self, forKey: .fileDecision)
+        isTyping = try c.decodeIfPresent(Bool.self, forKey: .isTyping)
+        conversationID = try c.decodeIfPresent(UUID.self, forKey: .conversationID)
+        lamport = try c.decodeIfPresent(Int.self, forKey: .lamport)
+        epoch = try c.decodeIfPresent(Int.self, forKey: .epoch)
+        transcript = try c.decodeIfPresent(Data.self, forKey: .transcript)
+        deviceID = try c.decodeIfPresent(String.self, forKey: .deviceID)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        roster = try c.decodeIfPresent(RosterPayload.self, forKey: .roster)
+        epochs = try c.decodeIfPresent([EpochEntry].self, forKey: .epochs)
+        commit = try c.decodeIfPresent(Data.self, forKey: .commit)
+        nonce = try c.decodeIfPresent(Data.self, forKey: .nonce)
+    }
+}
+
+/// Capabilities advertised in `hello` / `helloAck`.
+enum Capability: String, CaseIterable, Sendable {
+    case ack, groups, rooms, verify
+
+    static let advertised: [Capability] = Capability.allCases
+    static var advertisedRaw: [String] { advertised.map(\.rawValue) }
+
+    /// The capability a payload needs (Technical Plan §4), decided from the
+    /// whole payload. `nil` means none.
+    static func required(for payload: SecurePayload, isRoomConversation: Bool) -> Capability? {
+        switch payload.kind {
+        case .roster:
+            return payload.roster?.isRoom == true ? .rooms : .groups
+        case .roomEnd:
+            return .rooms
+        case .epochSync, .leave:
+            return .groups
+        case .message, .nudge, .typing, .fileStart, .fileChunk:
+            guard payload.conversationID != nil else { return nil }
+            return isRoomConversation ? .rooms : .groups
+        case .ack:
+            return .ack
+        case .verifyCommit, .verifyNonce, .verifyReveal:
+            return .verify
+        case .ping, .pong, .ready, .fileReply, .unknown:
+            return nil
+        }
+    }
+}
+
+enum WireProtocol {
+    static let protocolVersion = 2
 }
 
 /// Attachment transfer parameters, shared by sender and receiver.
 enum FileTransferConfig {
-    /// Raw bytes per `fileChunk`. The chunk is base64-encoded twice on the
-    /// wire (payload JSON, then the sealed blob inside the packet JSON),
-    /// inflating it ~1.8× — 192 KiB stays comfortably under
-    /// `FrameCodec.maxFrameLength`.
+    /// Raw bytes per `fileChunk`; base64 twice on the wire (~1.8×), well
+    /// under `FrameCodec.maxFrameLength`.
     static let chunkSize = 192 * 1024
-    /// Hard per-file ceiling. Both ends hold the whole file in memory
-    /// during a transfer, so this bounds the allocation a peer can force.
+    /// One-to-one file limit.
     static let maxFileBytes = 100 * 1024 * 1024
-    /// An incoming transfer that receives no chunk for this long is
-    /// abandoned (the sender died mid-stream; transfers don't resume).
+    /// Group file limit.
+    static let groupMaxFileBytes = 25 * 1024 * 1024
+    /// An incoming transfer with no chunk for this long is abandoned.
     static let stallTimeout: TimeInterval = 30
+    /// How long a sender waits for `fileReply`.
+    static let replyTimeout: TimeInterval = 10
+    /// How long a sender waits for the receiver's ack after the last chunk.
+    static let ackTimeout: TimeInterval = 30
 }
 
-/// Shared JSON coders (JSONEncoder/Decoder are safe to share once configured).
 enum WireCoding {
-    static let encoder = JSONEncoder()
-    static let decoder = JSONDecoder()
+    static func encoder() -> JSONEncoder { JSONEncoder() }
+    static func decoder() -> JSONDecoder { JSONDecoder() }
 }
 
 /// Length-prefixed framing over the TCP byte stream.
 enum FrameCodec {
-    /// Hard ceiling per frame; anything larger is treated as a protocol
-    /// violation and the connection is dropped.
     static let maxFrameLength = 1 << 20 // 1 MiB
 
     enum FrameError: Error { case oversized }
 
-    static func frame(_ packet: WirePacket) throws -> Data {
-        let body = try WireCoding.encoder.encode(packet)
-        // Enforce the ceiling on the *send* side too — otherwise an
-        // oversized message would be written successfully here and then
-        // tear down the session when the peer's receive loop rejects it.
+    /// Encodes a packet body. Throws `.oversized` past the frame ceiling, so
+    /// the caller reports the send as failed instead of the peer tearing
+    /// the session down.
+    static func encodeBody(_ packet: WirePacket) throws -> Data {
+        let body = try WireCoding.encoder().encode(packet)
         guard body.count <= maxFrameLength else { throw FrameError.oversized }
+        return body
+    }
+
+    static func frame(body: Data) -> Data {
         let length = UInt32(body.count)
         var out = Data(capacity: body.count + 4)
         out.append(UInt8((length >> 24) & 0xFF))
@@ -163,8 +304,6 @@ enum FrameCodec {
         return out
     }
 
-    /// Parses the 4-byte big-endian length header. Byte-wise math avoids
-    /// any alignment assumptions on the incoming Data slice.
     static func length(from header: Data) -> Int {
         let bytes = [UInt8](header)
         guard bytes.count == 4 else { return -1 }

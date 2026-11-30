@@ -1,82 +1,62 @@
 import Foundation
 import Network
 import CryptoKit
+import os
 
-/// Delegate callbacks. All of them are invoked on the network queue —
-/// `NetworkManager` is responsible for hopping to the main thread before
-/// touching UI state.
+/// Delegate callbacks, all invoked on the connection's queue.
 protocol PeerConnectionDelegate: AnyObject {
-    /// The handshake completed: identities exchanged, session key derived.
-    func peerConnection(_ connection: PeerConnection,
-                        didEstablishSessionWith mac: String,
-                        name: String?,
-                        publicKey: Data)
-    /// A decrypted application payload arrived (message or nudge).
-    func peerConnection(_ connection: PeerConnection,
-                        didReceive payload: SecurePayload,
-                        from mac: String)
-    /// A heartbeat round-trip completed; `seconds` is the measured RTT.
-    func peerConnection(_ connection: PeerConnection,
-                        didMeasureRoundTrip seconds: TimeInterval,
-                        for mac: String)
-    /// The connection ended for any reason (failure, timeout, peer close).
-    func peerConnectionDidClose(_ connection: PeerConnection)
+    func peerConnection(_ c: PeerConnection, didBecomeReady peerID: String,
+                        deviceID: String, name: String,
+                        publicKey: Data, caps: [String], transcript: Data)
+    func peerConnection(_ c: PeerConnection, didReceive payload: SecurePayload)
+    func peerConnection(_ c: PeerConnection, didMeasureRoundTrip rtt: TimeInterval)
+    func peerConnectionDidClose(_ c: PeerConnection)
 }
 
-/// One TCP link to one peer. Wraps an `NWConnection` with:
-///  - length-prefixed frame parsing,
-///  - the ECDH handshake state machine,
-///  - AES-GCM sealing/opening of all post-handshake traffic,
-///  - the ping/pong halves of the heartbeat.
+/// One TCP session to one peer: framing, handshake v2 (Technical Plan §3),
+/// sealing through `Sealer`, and the ping/pong heartbeat.
 ///
-/// Instances are confined to the network queue: every method (and every
-/// NWConnection callback) runs there, so no additional locking is needed.
-final class PeerConnection {
+/// Confined to `queue`: every method and every NWConnection callback runs
+/// there. It is marked `@unchecked Sendable` only so Network's `@Sendable`
+/// callbacks can capture it; it never leaves the queue.
+final class PeerConnection: @unchecked Sendable {
 
-    enum Direction { case inbound, outbound }
+    enum Direction: Sendable { case inbound, outbound }
+
+    private static let log = Logger(subsystem: "com.lanlink.app", category: "peer")
+    static let handshakeTimeout: TimeInterval = 10
 
     let direction: Direction
     let connection: NWConnection
     weak var delegate: PeerConnectionDelegate?
 
-    /// For outbound dials: the MAC we expect to find on the far end
-    /// (used by NetworkManager to avoid dialing the same peer twice).
-    var expectedMAC: String?
+    /// Outbound dials: the peer ID we expect (from Bonjour). A different
+    /// peer ID closes the connection.
+    var expectedPeerID: String?
+    /// Outbound dials from `connect(toHost:)`: the host as typed.
+    var dialHost: String?
 
-    private(set) var remoteMAC: String?
+    private(set) var remotePeerID: String?
+    private(set) var remoteDeviceID: String?
     private(set) var remoteName: String?
-    private(set) var remotePublicKey: Data?
+    private(set) var remoteStaticKey: Data?
+    private(set) var remoteCaps: [String] = []
+    private(set) var transcript: Data?
     private(set) var isEstablished = false
-
-    /// Updated on every received frame. The heartbeat sweep in
-    /// `NetworkManager` reaps connections whose `lastActivity` goes stale.
     private(set) var lastActivity = Date()
 
+    private let identity: Identity
     private let queue: DispatchQueue
-    private let crypto: CryptoManager
-    private let localMAC: String
-    private let localName: String
-    /// Directional session keys (see `CryptoManager.sessionKeys`): sealing
-    /// with `sendKey`, opening with `recvKey` means a captured ciphertext
-    /// replayed back at its sender fails authentication.
-    private var sendKey: SymmetricKey?
-    private var recvKey: SymmetricKey?
+    private let ephemeral = Curve25519.KeyAgreement.PrivateKey()
+    private var sentHelloBytes: Data?
+    private var sealer: Sealer?
     private var closed = false
 
-    private static let handshakeTimeout: TimeInterval = 10
-
-    init(connection: NWConnection,
-         direction: Direction,
-         queue: DispatchQueue,
-         crypto: CryptoManager,
-         localMAC: String,
-         localName: String) {
+    init(connection: NWConnection, direction: Direction, identity: Identity, queue: DispatchQueue) {
         self.connection = connection
         self.direction = direction
+        self.identity = identity
         self.queue = queue
-        self.crypto = crypto
-        self.localMAC = localMAC
-        self.localName = localName
     }
 
     // MARK: - Lifecycle
@@ -86,13 +66,7 @@ final class PeerConnection {
             guard let self else { return }
             switch state {
             case .ready:
-                // ── E2EE HANDSHAKE, STEP 1 ──────────────────────────────
-                // The dialing side opens with a plaintext `hello` carrying
-                // only public material: our MAC identity, device name, and
-                // Curve25519 public key. Private keys never leave a device.
-                if self.direction == .outbound {
-                    self.sendHandshake(.hello)
-                }
+                if self.direction == .outbound { self.sendHello(type: .hello) }
                 self.receiveFrame()
             case .failed, .cancelled:
                 self.notifyClosed()
@@ -101,9 +75,6 @@ final class PeerConnection {
             }
         }
         connection.start(queue: queue)
-
-        // A peer that connects but never completes the handshake (port
-        // scanner, incompatible version, MITM probing) is dropped.
         queue.asyncAfter(deadline: .now() + Self.handshakeTimeout) { [weak self] in
             guard let self, !self.isEstablished, !self.closed else { return }
             self.cancel()
@@ -117,73 +88,78 @@ final class PeerConnection {
         delegate?.peerConnectionDidClose(self)
     }
 
-    /// Close initiated by the transport (state handler) rather than by us.
     private func notifyClosed() {
         guard !closed else { return }
         closed = true
         delegate?.peerConnectionDidClose(self)
     }
 
+    /// The remote IP for presence and `lastKnownAddress`, if resolved.
+    var remoteAddress: String? {
+        if let dialHost { return dialHost }
+        let endpoint = connection.currentPath?.remoteEndpoint ?? connection.endpoint
+        guard case .hostPort(let host, _) = endpoint else { return nil }
+        switch host {
+        case .ipv4(let address): return "\(address)"
+        case .ipv6(let address): return "\(address)".components(separatedBy: "%").first
+        case .name(let name, _): return name
+        @unknown default: return nil
+        }
+    }
+
     // MARK: - Sending
 
-    /// Seals a payload with the outgoing session key and writes it to the socket.
-    /// Returns `false` when no established session exists yet.
-    ///
-    /// `whenProcessed` (fired on the network queue) reports when the
-    /// transport has consumed the frame — file transfers use it to pace
-    /// chunk writes so a large file never sits in the socket buffer at
-    /// once. It also fires `false` on any failure path.
+    /// Seals and writes a payload. Returns `false` when no session is
+    /// established or the frame is oversized. `whenProcessed` reports when
+    /// the transport consumed the frame (file pacing).
     @discardableResult
     func send(_ payload: SecurePayload, whenProcessed: ((Bool) -> Void)? = nil) -> Bool {
-        guard isEstablished, let key = sendKey else {
+        guard isEstablished else {
+            whenProcessed?(false)
+            return false
+        }
+        return sendSealed(payload, whenProcessed: whenProcessed)
+    }
+
+    func sendPing() {
+        send(SecurePayload(kind: .ping))
+    }
+
+    private func sendSealed(_ payload: SecurePayload, whenProcessed: ((Bool) -> Void)? = nil) -> Bool {
+        guard let sealer else {
             whenProcessed?(false)
             return false
         }
         do {
-            let plaintext = try WireCoding.encoder.encode(payload)
-            let ciphertext = try crypto.seal(plaintext, using: key)
-            return sendFrame(WirePacket(type: .sealed,
-                                        senderMAC: localMAC,
-                                        senderName: nil,
-                                        publicKey: nil,
-                                        ciphertext: ciphertext),
-                             whenProcessed: whenProcessed)
+            let plaintext = try WireCoding.encoder().encode(payload)
+            let body = try FrameCodec.encodeBody(WirePacket(type: .sealed, peerID: identity.peerID,
+                                                            ciphertext: sealer.seal(plaintext)))
+            writeFrame(body, whenProcessed: whenProcessed)
+            return true
+        } catch SealerError.counterExhausted {
+            whenProcessed?(false)
+            cancel()
+            return false
         } catch {
             whenProcessed?(false)
             return false
         }
     }
 
-    /// ── HEARTBEAT, SENDER SIDE ──────────────────────────────────────────
-    /// Sends our current clock inside an *encrypted* ping. The peer echoes
-    /// the value back in a pong, so RTT = (our clock at pong) − (echoed
-    /// value). No clock synchronization between machines is required
-    /// because only the sender's clock is ever compared with itself.
-    func sendPing() {
-        send(SecurePayload(kind: .ping,
-                           id: UUID(),
-                           text: nil,
-                           isWhisper: false,
-                           sentAt: Date().timeIntervalSince1970,
-                           echo: nil))
+    private func sendHello(type: PacketType) {
+        let packet = WirePacket(type: type,
+                                peerID: identity.peerID,
+                                proto: WireProtocol.protocolVersion,
+                                caps: Capability.advertisedRaw,
+                                staticKey: identity.publicKey,
+                                ephemeralKey: ephemeral.publicKey.rawRepresentation)
+        guard let body = try? FrameCodec.encodeBody(packet) else { cancel(); return }
+        sentHelloBytes = body
+        writeFrame(body)
     }
 
-    private func sendHandshake(_ type: PacketType) {
-        sendFrame(WirePacket(type: type,
-                             senderMAC: localMAC,
-                             senderName: localName,
-                             publicKey: crypto.publicKeyData,
-                             ciphertext: nil))
-    }
-
-    /// Returns `false` if the packet could not be framed (e.g. oversized) —
-    /// callers must not report such a payload as sent.
-    @discardableResult
-    private func sendFrame(_ packet: WirePacket, whenProcessed: ((Bool) -> Void)? = nil) -> Bool {
-        guard let data = try? FrameCodec.frame(packet) else {
-            whenProcessed?(false)
-            return false
-        }
+    private func writeFrame(_ body: Data, whenProcessed: ((Bool) -> Void)? = nil) {
+        let data = FrameCodec.frame(body: body)
         connection.send(content: data, completion: .contentProcessed { [weak self] error in
             if error != nil {
                 self?.cancel()
@@ -192,142 +168,125 @@ final class PeerConnection {
                 whenProcessed?(true)
             }
         })
-        return true
     }
 
     // MARK: - Receiving
 
-    /// Reads exactly one length header, then exactly one frame body, then
-    /// recurses. Any malformed input tears the connection down — on an
-    /// authenticated-encryption channel, garbage means either corruption
-    /// or an active attacker, and both get the same treatment.
     private func receiveFrame() {
         connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] header, _, _, error in
             guard let self, !self.closed else { return }
-            guard error == nil, let header, header.count == 4 else {
-                self.cancel()
-                return
-            }
+            guard error == nil, let header, header.count == 4 else { self.cancel(); return }
             let length = FrameCodec.length(from: header)
-            guard length > 0, length <= FrameCodec.maxFrameLength else {
-                self.cancel()
-                return
-            }
+            guard length > 0, length <= FrameCodec.maxFrameLength else { self.cancel(); return }
             self.connection.receive(minimumIncompleteLength: length, maximumLength: length) { [weak self] body, _, _, error in
                 guard let self, !self.closed else { return }
-                guard error == nil, let body, body.count == length,
-                      let packet = try? WireCoding.decoder.decode(WirePacket.self, from: body) else {
-                    self.cancel()
-                    return
-                }
-                self.handle(packet)
+                guard error == nil, let body, body.count == length else { self.cancel(); return }
+                self.handle(body: body)
                 if !self.closed { self.receiveFrame() }
             }
         }
     }
 
-    // MARK: - Packet handling
-
-    private func handle(_ packet: WirePacket) {
+    /// Handles one frame body, keeping the exact bytes for the transcript.
+    func handle(body: Data) {
         lastActivity = Date()
-
-        // Refuse loopback: a device must never handshake with itself
-        // (can happen when Bonjour reflects our own advertisement).
-        if packet.type != .sealed, MACAddress.normalize(packet.senderMAC) == localMAC {
+        guard let packet = try? WireCoding.decoder().decode(WirePacket.self, from: body) else {
             cancel()
             return
         }
-
         switch packet.type {
-        case .hello:
-            // ── E2EE HANDSHAKE, STEP 2 (responder) ──────────────────────
-            // We learned the initiator's public key. Derive the shared
-            // session key via ECDH + HKDF, then answer with our own
-            // public material so the initiator can do the same.
-            guard direction == .inbound, !isEstablished,
-                  establishSession(from: packet) else {
-                cancel()
-                return
-            }
-            sendHandshake(.helloAck)
-            finishHandshake()
-
-        case .helloAck:
-            // ── E2EE HANDSHAKE, STEP 3 (initiator) ──────────────────────
-            // Symmetric to step 2: both sides now hold the same AES key,
-            // derived independently — the key itself never crossed the wire.
-            guard direction == .outbound, !isEstablished,
-                  establishSession(from: packet) else {
-                cancel()
-                return
-            }
-            finishHandshake()
-
-        case .sealed:
-            guard isEstablished, let key = recvKey, let mac = remoteMAC,
-                  let ciphertext = packet.ciphertext else { return }
-            guard let plaintext = try? crypto.open(ciphertext, using: key),
-                  let payload = try? WireCoding.decoder.decode(SecurePayload.self, from: plaintext) else {
-                // Failed authentication tag ⇒ wrong key or tampering (incl. replay/reflection).
-                cancel()
-                return
-            }
-            dispatch(payload, from: mac)
-        }
-    }
-
-    /// Captures the peer's identity and derives directional AES session keys.
-    private func establishSession(from packet: WirePacket) -> Bool {
-        guard let peerKey = packet.publicKey, !packet.senderMAC.isEmpty else { return false }
-        let mac = MACAddress.normalize(packet.senderMAC)
-        guard let (send, recv) = try? crypto.sessionKeys(peerPublicKey: peerKey,
-                                                         localID: localMAC,
-                                                         remoteID: mac,
-                                                         isInitiator: direction == .outbound) else { return false }
-        remoteMAC = mac
-        remoteName = packet.senderName
-        remotePublicKey = peerKey
-        sendKey = send
-        recvKey = recv
-        return true
-    }
-
-    private func finishHandshake() {
-        isEstablished = true
-        if let mac = remoteMAC, let key = remotePublicKey {
-            delegate?.peerConnection(self, didEstablishSessionWith: mac,
-                                     name: remoteName, publicKey: key)
-        }
-    }
-
-    private func dispatch(_ payload: SecurePayload, from mac: String) {
-        switch payload.kind {
-        case .message, .nudge, .typing, .fileStart, .fileChunk:
-            delegate?.peerConnection(self, didReceive: payload, from: mac)
-
         case .unknown:
-            // A newer peer sent a kind we don't understand. It decrypted and
-            // authenticated fine, so the session is healthy — just skip it.
-            break
-
-        case .ping:
-            // ── HEARTBEAT, RESPONDER SIDE ────────────────────────────────
-            // Echo the sender's clock straight back. The pong is sealed
-            // like all other traffic, so heartbeats are indistinguishable
-            // from chat on the wire.
-            send(SecurePayload(kind: .pong,
-                               id: UUID(),
-                               text: nil,
-                               isWhisper: false,
-                               sentAt: Date().timeIntervalSince1970,
-                               echo: payload.sentAt))
-
-        case .pong:
-            // RTT = our clock now − the clock value we embedded in the ping.
-            if let echo = payload.echo {
-                let rtt = max(0, Date().timeIntervalSince1970 - echo)
-                delegate?.peerConnection(self, didMeasureRoundTrip: rtt, for: mac)
+            return
+        case .hello:
+            guard direction == .inbound, sealer == nil, sentHelloBytes == nil,
+                  let fields = acceptableHello(packet) else { cancel(); return }
+            sendHello(type: .helloAck)
+            guard let ack = sentHelloBytes else { cancel(); return }
+            beginSession(remote: fields,
+                         transcript: HandshakeV2.transcript(helloBytes: body, helloAckBytes: ack))
+        case .helloAck:
+            guard direction == .outbound, sealer == nil, let hello = sentHelloBytes,
+                  let fields = acceptableHello(packet) else { cancel(); return }
+            beginSession(remote: fields,
+                         transcript: HandshakeV2.transcript(helloBytes: hello, helloAckBytes: body))
+        case .sealed:
+            guard let sealer, let ciphertext = packet.ciphertext else { cancel(); return }
+            let plaintext: Data
+            do {
+                plaintext = try sealer.open(ciphertext)
+            } catch {
+                cancel()
+                return
             }
+            guard let payload = try? WireCoding.decoder().decode(SecurePayload.self, from: plaintext) else {
+                // Authenticated but undecodable: skip, keep the session.
+                Self.log.info("Skipped an undecodable sealed payload")
+                return
+            }
+            if isEstablished {
+                dispatch(payload)
+            } else {
+                handleReady(payload)
+            }
+        }
+    }
+
+    private func acceptableHello(_ packet: WirePacket) -> HandshakeV2.HelloFields? {
+        guard let fields = packet.helloFields,
+              fields.proto >= WireProtocol.protocolVersion,
+              HandshakeV2.validate(fields),
+              fields.peerID != identity.peerID else { return nil }
+        if direction == .outbound, let expectedPeerID, expectedPeerID != fields.peerID { return nil }
+        return fields
+    }
+
+    private func beginSession(remote: HandshakeV2.HelloFields, transcript: Data) {
+        guard let keys = try? HandshakeV2.deriveKeys(local: identity, localEphemeral: ephemeral,
+                                                     remote: remote,
+                                                     isInitiator: direction == .outbound,
+                                                     transcript: transcript) else {
+            cancel()
+            return
+        }
+        remotePeerID = remote.peerID
+        remoteStaticKey = remote.staticKey
+        remoteCaps = remote.caps
+        self.transcript = transcript
+        sealer = Sealer(keys: keys)
+        let ready = SecurePayload(kind: .ready, transcript: transcript,
+                                  deviceID: identity.deviceID, name: identity.displayName)
+        if !sendSealed(ready) { cancel() }
+    }
+
+    private func handleReady(_ payload: SecurePayload) {
+        guard payload.kind == .ready,
+              let transcript, payload.transcript == transcript,
+              let deviceID = payload.deviceID, !deviceID.isEmpty,
+              deviceID != identity.deviceID,
+              let peerID = remotePeerID, let key = remoteStaticKey else {
+            cancel()
+            return
+        }
+        remoteDeviceID = deviceID
+        remoteName = payload.name ?? ""
+        isEstablished = true
+        delegate?.peerConnection(self, didBecomeReady: peerID, deviceID: deviceID,
+                                 name: remoteName ?? "", publicKey: key,
+                                 caps: remoteCaps, transcript: transcript)
+    }
+
+    private func dispatch(_ payload: SecurePayload) {
+        switch payload.kind {
+        case .unknown, .ready:
+            return
+        case .ping:
+            send(SecurePayload(kind: .pong, echo: payload.sentAt))
+        case .pong:
+            if let echo = payload.echo {
+                delegate?.peerConnection(self, didMeasureRoundTrip: max(0, Date().timeIntervalSince1970 - echo))
+            }
+        default:
+            delegate?.peerConnection(self, didReceive: payload)
         }
     }
 }

@@ -16,14 +16,20 @@ import SwiftUI
 /// progress; finished ones offer Open / Save As… / Show in Finder.
 struct MessageBubbleView: View {
     let message: Message
+    var isGroup: Bool = false
+    var showsSender: Bool = false
 
     @Environment(LanLinkViewModel.self) private var viewModel
+    @Environment(MessageRouter.self) private var router
     @Environment(ThemeManager.self) private var theme
+    @Environment(\.localDeviceID) private var localDeviceID
 
     @State private var isHovering = false
 
+    private var isFromMe: Bool { message.senderID == localDeviceID }
+
     private var obscured: Bool {
-        message.isWhisper && !message.isFromMe && !isHovering
+        message.isWhisper && !isFromMe && !isHovering
     }
 
     private var bubbleShape: RoundedRectangle {
@@ -33,15 +39,30 @@ struct MessageBubbleView: View {
     private var progress: Double? { viewModel.transferProgress[message.id] }
 
     var body: some View {
-        HStack {
-            if message.isFromMe { Spacer(minLength: 60) }
+        if let event = message.systemEvent {
+            Text(event)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+        } else {
+            HStack {
+                if isFromMe { Spacer(minLength: 60) }
 
-            VStack(alignment: message.isFromMe ? .trailing : .leading, spacing: 3) {
-                content
-                metaRow
+                VStack(alignment: isFromMe ? .trailing : .leading, spacing: 3) {
+                    if showsSender {
+                        Text(viewModel.displayName(for: message.senderID))
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 4)
+                    }
+                    content
+                    metaRow
+                }
+
+                if !isFromMe { Spacer(minLength: 60) }
             }
-
-            if !message.isFromMe { Spacer(minLength: 60) }
         }
     }
 
@@ -59,7 +80,7 @@ struct MessageBubbleView: View {
     private var textBubble: some View {
         chrome {
             Text(message.text)
-                .foregroundStyle(message.isFromMe ? .white : .primary)
+                .foregroundStyle(isFromMe ? .white : .primary)
                 .blur(radius: obscured ? 8 : 0)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 7)
@@ -87,7 +108,7 @@ struct MessageBubbleView: View {
 
     @ViewBuilder
     private var attachmentContent: some View {
-        if let url = message.attachmentURL {
+        if let url = viewModel.attachmentURL(for: message) {
             if message.isImageAttachment {
                 imageBubble(url)
             } else {
@@ -126,20 +147,20 @@ struct MessageBubbleView: View {
             HStack(spacing: 10) {
                 Image(systemName: "doc.fill")
                     .font(.title2)
-                    .foregroundStyle(message.isFromMe ? .white : theme.bubbleTheme.accent)
+                    .foregroundStyle(isFromMe ? .white : theme.bubbleTheme.accent)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(message.attachmentName ?? "File")
                         .font(.callout.weight(.medium))
                         .lineLimit(1)
-                        .foregroundStyle(message.isFromMe ? .white : .primary)
+                        .foregroundStyle(isFromMe ? .white : .primary)
                     Text(sizeText)
                         .font(.caption2)
-                        .foregroundStyle(message.isFromMe ? .white.opacity(0.75) : .secondary)
-                    if message.status == .sending, let progress {
+                        .foregroundStyle(isFromMe ? .white.opacity(0.75) : .secondary)
+                    if message.status == .queued, let progress {
                         ProgressView(value: progress)
                             .controlSize(.small)
                             .frame(width: 140)
-                            .tint(message.isFromMe ? .white : theme.bubbleTheme.accent)
+                            .tint(isFromMe ? .white : theme.bubbleTheme.accent)
                     }
                 }
             }
@@ -191,7 +212,7 @@ struct MessageBubbleView: View {
     /// Circular progress badge floated over an image while it uploads.
     @ViewBuilder
     private var sendingProgressOverlay: some View {
-        if message.status == .sending, let progress {
+        if isFromMe, message.status == .queued, let progress {
             ZStack {
                 Circle()
                     .fill(.black.opacity(0.4))
@@ -226,7 +247,7 @@ struct MessageBubbleView: View {
     /// Sent = the user's theme gradient; received = Liquid Glass.
     @ViewBuilder
     private func chrome<V: View>(@ViewBuilder _ inner: () -> V) -> some View {
-        if message.isFromMe {
+        if isFromMe {
             inner().background(theme.bubbleTheme.gradient, in: bubbleShape)
         } else {
             inner().liquidGlass(in: bubbleShape, enabled: theme.glassEnabled)
@@ -243,11 +264,17 @@ struct MessageBubbleView: View {
                     .foregroundStyle(.indigo)
                     .help("Whisper")
             }
+            if message.arrivedLate {
+                Text("arrived late")
+                    .font(.caption2.italic())
+                    .foregroundStyle(.tertiary)
+            }
             Text(message.timestamp.formatted(date: .omitted, time: .shortened))
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
-            if message.isFromMe {
+            if isFromMe {
                 statusIcon
+                    .help(statusHelp)
             }
         }
     }
@@ -255,21 +282,49 @@ struct MessageBubbleView: View {
     @ViewBuilder
     private var statusIcon: some View {
         switch message.status {
-        case .sending:
-            Image(systemName: "circle.dotted")
+        case .queued, .receiving:
+            Image(systemName: "clock")
                 .font(.system(size: 9))
                 .foregroundStyle(.tertiary)
-                .help("Sending…")
         case .sent:
             Image(systemName: "checkmark")
                 .font(.system(size: 9))
                 .foregroundStyle(.tertiary)
-                .help("Delivered to device")
+        case .delivered:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
         case .failed:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.system(size: 10))
                 .foregroundStyle(.red)
-                .help("Not delivered — the device is unreachable")
+        case .refused:
+            Image(systemName: "nosign")
+                .font(.system(size: 10))
+                .foregroundStyle(.orange)
         }
+    }
+
+    private var statusHelp: String {
+        let summary = router.deliverySummary(for: message.id)
+        if let name = summary.needsUpdate.first, message.status == .queued {
+            return "\(name) needs to update LanLink"
+        }
+        if summary.blocked, message.status == .queued { return "Waiting for the group admin" }
+        if isGroup, summary.total > 1, message.status != .refused {
+            return "Delivered to \(summary.acked) of \(summary.total)"
+        }
+        switch message.status {
+        case .queued, .receiving: return "Waiting to send…"
+        case .sent: return "Sent"
+        case .delivered: return "Delivered"
+        case .failed: return "Not delivered"
+        case .refused: return "Refused by \(refusedBy)"
+        }
+    }
+
+    private var refusedBy: String {
+        guard let conversation = viewModel.conversations.conversation(message.conversationID) else { return "them" }
+        return viewModel.title(of: conversation)
     }
 }

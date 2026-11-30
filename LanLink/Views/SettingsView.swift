@@ -6,10 +6,55 @@ import UniformTypeIdentifiers
 struct SettingsView: View {
     var body: some View {
         TabView {
+            GeneralSettingsView()
+                .tabItem { Label("General", systemImage: "gearshape") }
             AppearanceSettingsView()
                 .tabItem { Label("Appearance", systemImage: "paintbrush") }
         }
         .frame(width: 480)
+    }
+}
+
+private struct GeneralSettingsView: View {
+    @Environment(Updater.self) private var updater
+    @State private var loginItem = LoginItem()
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "Version \(short) (\(build))"
+    }
+
+    var body: some View {
+        @Bindable var updater = updater
+
+        Form {
+            Section("Startup") {
+                Toggle("Launch at login", isOn: Binding(get: { loginItem.isEnabled },
+                                                        set: { loginItem.setEnabled($0) }))
+                if loginItem.requiresApproval {
+                    Button("Allow in System Settings…") { loginItem.openSystemSettings() }
+                }
+                if let error = loginItem.errorText {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+            }
+            Section("Updates") {
+                Toggle("Automatically check for updates", isOn: $updater.automaticallyChecksForUpdates)
+                    .disabled(!updater.isConfigured)
+                Button("Check for Updates…") { updater.checkForUpdates() }
+                    .disabled(!updater.canCheckForUpdates)
+                if !updater.isConfigured {
+                    Text("Updates are off in this build.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Section {
+                Text(version).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear { loginItem.refresh() }
     }
 }
 

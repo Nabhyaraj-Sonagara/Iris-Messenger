@@ -11,26 +11,32 @@ struct ContentView: View {
         @Bindable var viewModel = viewModel
 
         NavigationSplitView {
-            SidebarView(selection: $viewModel.selectedMAC)
+            SidebarView(selection: $viewModel.selectedConversationID)
                 .navigationSplitViewColumnWidth(min: 230, ideal: 270)
         } detail: {
             Group {
-                if let mac = viewModel.selectedMAC {
-                    // `.id(mac)` resets the chat's local state (draft text,
+                if let id = viewModel.selectedConversationID {
+                    // `.id(id)` resets the chat's local state (draft text,
                     // whisper toggle) when switching conversations.
-                    ChatView(mac: mac)
-                        .id(mac)
+                    ChatView(conversationID: id)
+                        .id(id)
                 } else {
                     ContentUnavailableView(
-                        "No Device Selected",
+                        "No Chat Selected",
                         systemImage: "antenna.radiowaves.left.and.right",
-                        description: Text("Pick a device from the sidebar, or wait for peers to appear on your network.")
+                        description: Text("Pick a chat from the sidebar, or a Mac under Nearby.")
                     )
                 }
             }
             .background { ChatBackgroundView().ignoresSafeArea() }
         }
         .overlay(alignment: .top) { banners }
+        .sheet(isPresented: Binding(get: { viewModel.verifySheetPeerID != nil },
+                                    set: { if !$0 { viewModel.verifySheetPeerID = nil } })) {
+            if let peerID = viewModel.verifySheetPeerID {
+                VerifyView(peerID: peerID)
+            }
+        }
         .animation(.spring(duration: 0.35), value: viewModel.activeNudge)
         .animation(.spring(duration: 0.35), value: viewModel.errorBanner)
         .tint(theme.bubbleTheme.accent)
