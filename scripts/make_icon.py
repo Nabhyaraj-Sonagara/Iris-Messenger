@@ -1,122 +1,154 @@
 #!/usr/bin/env python3
-"""Draws LanLink's app icon and writes the AppIcon.appiconset PNGs plus
-Contents.json. Also writes the two layers (background and glyph) to
-design/icon/ so the icon can be rebuilt in Apple's Icon Composer for the
-full macOS 26 Liquid Glass treatment.
+"""Draws Iris's app icon and writes the AppIcon.appiconset PNGs plus
+Contents.json, and a 1024 px master to design/icon/.
 
-The mark: two overlapping speech bubbles of frosted glass on a deep blue
-squircle. Run once by hand; the PNGs are committed. Needs Pillow."""
+The mark: an iris. Iris was the messenger of the Greek gods and the
+goddess of the rainbow, so the iris is a full spectrum, finely striated,
+around a deep glass pupil with a catchlight, on a midnight squircle.
+Run once by hand; the PNGs are committed. Needs Pillow and NumPy."""
 import json, os, sys
-from PIL import Image, ImageDraw, ImageFilter, ImageChops
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-OUT = os.path.join(ROOT, "LanLink", "Resources", "Assets.xcassets", "AppIcon.appiconset")
-LAYERS = os.path.join(ROOT, "design", "icon")
-SS = 4                       # supersampling factor
-MASTER = 1024
-S = MASTER * SS
-BODY_INSET = 100 * SS        # macOS icon grid: 824 px body on a 1024 canvas
-CORNER = 185 * SS            # the grid's corner radius
+OUT = os.path.join(ROOT, "Iris", "Resources", "Assets.xcassets", "AppIcon.appiconset")
+MASTER_DIR = os.path.join(ROOT, "design", "icon")
+SS = 2                      # supersampling
+N = 1024 * SS
+C = N / 2
+INSET, CORNER = 100 * SS, 185 * SS   # macOS grid: 824 px body, 185 px corners
+R_IRIS, R_PUPIL = 318 * SS, 112 * SS
 
 
-def vertical_gradient(size, top, bottom):
-    w, h = size
-    column = Image.new("RGBA", (1, h))
-    for y in range(h):
-        t = y / (h - 1)
-        column.putpixel((0, y), tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(4)))
-    return column.resize((w, h))
+def hsv_to_rgb(h, s, v):
+    """Vectorised HSV → RGB, all arrays in 0…1."""
+    i = np.floor(h * 6).astype(int) % 6
+    f = h * 6 - np.floor(h * 6)
+    p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
+    choices = [(v, t, p), (q, v, p), (p, v, t), (p, q, v), (t, p, v), (v, p, q)]
+    rgb = np.zeros(h.shape + (3,))
+    for k, (r, g, b) in enumerate(choices):
+        m = i == k
+        rgb[m, 0], rgb[m, 1], rgb[m, 2] = r[m], g[m], b[m]
+    return rgb
 
 
-def clip(image, mask):
-    """`image` with its alpha limited by `mask` (no darkening at the edges)."""
-    out = image.copy()
-    out.putalpha(ImageChops.multiply(image.split()[3], mask))
-    return out
+def smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0, 1)
+    return t * t * (3 - 2 * t)
 
 
-def bubble_mask(cx, cy, w, h, tail_side):
-    """A rounded speech bubble with a small tail at the bottom corner."""
-    m = Image.new("L", (S, S), 0)
-    d = ImageDraw.Draw(m)
-    r = h * 0.5
-    d.rounded_rectangle((cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), radius=r, fill=255)
-    bx = cx - w * 0.30 if tail_side == "left" else cx + w * 0.30
-    by = cy + h / 2
-    sign = -1 if tail_side == "left" else 1
-    d.polygon([(bx - sign * 46 * SS, by - 40 * SS),
-               (bx + sign * 26 * SS, by + 40 * SS),
-               (bx + sign * 44 * SS, by - 50 * SS)], fill=255)
+def to_image(rgb, alpha):
+    data = np.dstack([np.clip(rgb, 0, 1) * 255, np.clip(alpha, 0, 1) * 255]).astype(np.uint8)
+    return Image.fromarray(data, "RGBA")
+
+
+def body_mask():
+    m = Image.new("L", (N, N), 0)
+    ImageDraw.Draw(m).rounded_rectangle((INSET, INSET, N - INSET, N - INSET), radius=CORNER, fill=255)
     return m
 
 
-def background():
-    box = (BODY_INSET, BODY_INSET, S - BODY_INSET, S - BODY_INSET)
-    mask = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(mask).rounded_rectangle(box, radius=CORNER, fill=255)
-    grad = vertical_gradient((S, S), (88, 176, 255, 255), (22, 74, 226, 255))
-    # A soft light from the top, as if lit through glass.
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).ellipse((S * 0.15, -S * 0.35, S * 0.85, S * 0.45), fill=(255, 255, 255, 70))
-    grad.alpha_composite(glow.filter(ImageFilter.GaussianBlur(90 * SS)))
-    img = clip(grad, mask)
-    # Hairline inner edge highlight.
-    edge = Image.new("L", (S, S), 0)
-    ImageDraw.Draw(edge).rounded_rectangle(box, radius=CORNER, outline=255, width=5 * SS)
-    edge = ImageChops.multiply(edge, vertical_gradient((S, S), (150,) * 4, (0,) * 4).split()[0])
-    img.alpha_composite(Image.merge("RGBA", (edge.point(lambda _: 255),) * 3 + (edge,)))
-    return img, mask
+def background(yy, xx):
+    # Midnight: lighter indigo at the top, near-black at the bottom, with a
+    # faint violet bloom behind the iris.
+    t = (yy - INSET) / (N - 2 * INSET)
+    top, bottom = np.array([0.13, 0.15, 0.30]), np.array([0.02, 0.025, 0.06])
+    rgb = top * (1 - t[..., None]) + bottom * t[..., None]
+    d = np.hypot(xx - C, yy - C) / (N * 0.5)
+    rgb += np.array([0.10, 0.06, 0.20]) * np.exp(-(d / 0.55) ** 2)[..., None]
+    return rgb
 
 
-def glass_bubble(mask, alpha_top, alpha_bottom, colour=(255, 255, 255)):
-    fill = vertical_gradient((S, S), colour + (alpha_top,), (232, 242, 255, alpha_bottom))
-    layer = clip(fill, mask)
-    # Specular rim: brighter on the upper edge.
-    rim = ImageChops.subtract(mask, mask.filter(ImageFilter.MinFilter(9)))
-    rim = ImageChops.multiply(rim, vertical_gradient((S, S), (255,) * 4, (60,) * 4).split()[0])
-    layer.alpha_composite(Image.merge("RGBA", (rim.point(lambda _: 255),) * 3 + (rim,)))
-    return layer
+def iris(yy, xx):
+    dx, dy = xx - C, yy - C
+    r = np.hypot(dx, dy)
+    theta = np.arctan2(dy, dx)
+    rn = np.clip((r - R_PUPIL) / (R_IRIS - R_PUPIL), 0, 1)   # 0 at pupil, 1 at limbus
+
+    # Full spectrum around the ring, starting warm at the top.
+    hue = ((theta / (2 * np.pi)) + 0.80) % 1.0
+    # Fibres: many fine radial striations with irregular phase.
+    rng = np.random.default_rng(7)
+    fibres = np.zeros_like(theta)
+    for freq, amp in ((180, 0.045), (97, 0.04), (53, 0.035), (23, 0.03)):
+        phase = rng.uniform(0, 2 * np.pi)
+        fibres += amp * np.sin(theta * freq + phase + 2.2 * rn * rng.uniform(-1, 1))
+    hue = (hue + 0.015 * fibres) % 1.0
+    sat = np.clip(0.38 + 0.30 * rn + 0.5 * fibres, 0, 1)
+    # Bright collarette near the pupil, darker towards the rim.
+    val = 1.0 - 0.22 * rn ** 1.6 + 0.6 * fibres
+    val *= 1 - 0.22 * smoothstep(-0.2, 1.0, dy / R_IRIS)        # lit from above
+    val += 0.10 * np.exp(-((rn - 0.18) / 0.08) ** 2)          # collarette ridge
+    val *= 1 - 0.65 * smoothstep(0.86, 1.0, rn)                # limbal ring
+    rgb = hsv_to_rgb(hue, sat, np.clip(val, 0, 1))
+    alpha = 1 - smoothstep(R_IRIS - 2.5 * SS, R_IRIS + 2.5 * SS, r)
+
+    # Pupil: deep blue-black glass with a soft edge.
+    pupil = 1 - smoothstep(R_PUPIL - 3 * SS, R_PUPIL + 3 * SS, r)
+    pupil_rgb = np.array([0.02, 0.03, 0.07]) + np.array([0.05, 0.07, 0.16]) * smoothstep(R_PUPIL, 0, r)[..., None] * 0.4
+    rgb = rgb * (1 - pupil[..., None]) + pupil_rgb * pupil[..., None]
+    rim_glow = np.exp(-((r - R_PUPIL) / (10 * SS)) ** 2) * (r < R_PUPIL)
+    rgb = rgb + 0.25 * rim_glow[..., None] * hsv_to_rgb(hue, np.full_like(hue, 0.6), np.ones_like(hue))
+
+    # Glass dome: light falls from the top-left across the whole eye.
+    sheen = np.clip(1 - np.hypot((dx + 0.35 * R_IRIS) / (1.1 * R_IRIS), (dy + 0.55 * R_IRIS) / (0.75 * R_IRIS)), 0, 1)
+    rgb = rgb + 0.22 * sheen[..., None] ** 1.5
+    return rgb, alpha
 
 
-def glyph():
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    back = bubble_mask(S * 0.425, S * 0.415, S * 0.44, S * 0.33, "left")
-    front = bubble_mask(S * 0.585, S * 0.585, S * 0.44, S * 0.33, "right")
-    # The back bubble, then the front bubble's shadow over it, then the front.
-    img.alpha_composite(glass_bubble(back, 175, 135, (205, 238, 255)))
-    shadow = Image.new("RGBA", (S, S), (6, 24, 90, 0))
-    shadow.putalpha(front.point(lambda v: v * 90 // 255))
-    img.alpha_composite(ImageChops.offset(shadow, 0, 16 * SS).filter(ImageFilter.GaussianBlur(24 * SS)))
-    img.alpha_composite(glass_bubble(front, 250, 236))
-    # Where the bubbles overlap, the back one shows through the front.
-    overlap = ImageChops.multiply(back, front)
-    tint = Image.new("RGBA", (S, S), (70, 150, 255, 0))
-    tint.putalpha(overlap.point(lambda v: v * 150 // 255))
-    img.alpha_composite(tint)
-    return img
+def catchlight():
+    layer = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    # Main window reflection, top left of the pupil, and a small one opposite.
+    x, y = C - 62 * SS, C - 66 * SS
+    d.ellipse((x - 34 * SS, y - 26 * SS, x + 34 * SS, y + 26 * SS), fill=(255, 255, 255, 225))
+    x2, y2 = C + 56 * SS, C + 52 * SS
+    d.ellipse((x2 - 10 * SS, y2 - 10 * SS, x2 + 10 * SS, y2 + 10 * SS), fill=(255, 255, 255, 120))
+    return layer.filter(ImageFilter.GaussianBlur(4 * SS))
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    os.makedirs(LAYERS, exist_ok=True)
-    bg, mask = background()
-    fg = glyph()
-    fg_clipped = clip(fg, mask)
+    os.makedirs(MASTER_DIR, exist_ok=True)
+    yy, xx = np.mgrid[0:N, 0:N].astype(float)
 
-    # macOS draws a drop shadow under icons itself only on some surfaces,
-    # so bake the standard soft shadow into the master.
-    shadow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    shadow.putalpha(mask.point(lambda v: v * 90 // 255))
-    shadow = ImageChops.offset(shadow, 0, 10 * SS).filter(ImageFilter.GaussianBlur(14 * SS))
-    master = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    bg = to_image(background(yy, xx), np.ones((N, N)))
+    iris_rgb, iris_alpha = iris(yy, xx)
+    eye = to_image(iris_rgb, iris_alpha)
+
+    # Spectral glow under the iris.
+    glow = eye.copy().filter(ImageFilter.GaussianBlur(60 * SS))
+    glow.putalpha(glow.split()[3].point(lambda v: v * 120 // 255))
+    # Thin glass rim around the iris.
+    rim = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    ImageDraw.Draw(rim).ellipse((C - R_IRIS - 6 * SS, C - R_IRIS - 6 * SS, C + R_IRIS + 6 * SS, C + R_IRIS + 6 * SS),
+                                outline=(255, 255, 255, 46), width=3 * SS)
+
+    art = bg.copy()
+    art.alpha_composite(glow)
+    art.alpha_composite(rim)
+    art.alpha_composite(eye)
+    art.alpha_composite(catchlight())
+
+    # Clip to the squircle, add a hairline top highlight and the drop shadow.
+    mask = body_mask()
+    art.putalpha(mask)
+    edge = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    ImageDraw.Draw(edge).rounded_rectangle((INSET, INSET, N - INSET, N - INSET), radius=CORNER,
+                                           outline=(255, 255, 255, 40), width=2 * SS)
+    fade = Image.linear_gradient("L").resize((N, N)).point(lambda v: 255 - v)
+    edge.putalpha(Image.fromarray((np.asarray(edge.split()[3], float) * np.asarray(fade, float) / 255).astype(np.uint8)))
+    art.alpha_composite(edge)
+
+    shadow = Image.new("RGBA", (N, N), (0, 0, 0, 0))
+    shadow.putalpha(mask.point(lambda v: v * 110 // 255))
+    shadow = shadow.transform(shadow.size, Image.AFFINE, (1, 0, 0, 0, 1, -10 * SS)).filter(ImageFilter.GaussianBlur(14 * SS))
+    master = Image.new("RGBA", (N, N), (0, 0, 0, 0))
     master.alpha_composite(shadow)
-    master.alpha_composite(bg)
-    master.alpha_composite(fg_clipped)
-    master = master.resize((MASTER, MASTER), Image.LANCZOS)
-
-    bg.resize((MASTER, MASTER), Image.LANCZOS).save(os.path.join(LAYERS, "background.png"))
-    fg.resize((MASTER, MASTER), Image.LANCZOS).save(os.path.join(LAYERS, "glyph.png"))
-    master.save(os.path.join(LAYERS, "icon-1024.png"))
+    master.alpha_composite(art)
+    master = master.resize((1024, 1024), Image.LANCZOS)
+    master.save(os.path.join(MASTER_DIR, "icon-1024.png"))
 
     images = []
     for size in (16, 32, 128, 256, 512):

@@ -1,0 +1,417 @@
+import Foundation
+import SwiftData
+import Observation
+import AppKit
+
+/// UI state only (design item 19). Receive and send logic lives in
+/// `ConversationService` and `MessageRouter`; network events arrive here
+/// through `UIEventSink`.
+@MainActor
+@Observable
+final class IrisViewModel: UIEventSink {
+
+    // MARK: Observable UI state
+
+    /// Reachable peers by peer ID. Absent ⇒ offline.
+    private(set) var presence: [String: PeerPresence] = [:]
+    private(set) var nudgePulse = 0
+    private(set) var activeNudge: String?
+    private(set) var errorBanner: String?
+    private(set) var transferProgress: [UUID: Double] = [:]
+    /// Device IDs typing, per conversation.
+    private(set) var typing: [UUID: Set<String>] = [:]
+    private(set) var unreadCounts: [UUID: Int] = [:]
+    /// Bumped on pending-key changes so banners refresh.
+    private(set) var pendingKeyRevision = 0
+    /// The Nearby row being opened (spinner).
+    private(set) var openingPeerID: String?
+
+    var selectedConversationID: UUID? {
+        didSet { if let id = selectedConversationID { unreadCounts[id] = nil } }
+    }
+    /// The peer ID VerifyView is shown for.
+    var verifySheetPeerID: String?
+    /// Sheets opened by commands (Phase 4).
+    var activeSheet: Sheet?
+    var paletteVisible = false
+    /// Set by `ChatView` when `/send` asks for the file picker.
+    var filePickerRequest = 0
+
+    // MARK: Dependencies
+
+    @ObservationIgnored let identity: Identity
+    @ObservationIgnored let router: MessageRouter
+    @ObservationIgnored let conversations: ConversationService
+    @ObservationIgnored let attachments: AttachmentStore
+    @ObservationIgnored let rooms: RoomStore
+    @ObservationIgnored var services: AppServices?
+    @ObservationIgnored private var nudgeClearTask: Task<Void, Never>?
+    @ObservationIgnored private var errorClearTask: Task<Void, Never>?
+    @ObservationIgnored private var typingExpiry: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var activeObserver: NSObjectProtocol?
+
+    init(identity: Identity, router: MessageRouter, conversations: ConversationService,
+         attachments: AttachmentStore, rooms: RoomStore) {
+        self.rooms = rooms
+        self.identity = identity
+        self.router = router
+        self.conversations = conversations
+        self.attachments = attachments
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let id = self.selectedConversationID else { return }
+                    self.unreadCounts[id] = nil
+                }
+            }
+    }
+
+    var localDeviceID: String { identity.deviceID }
+    var localName: String { identity.displayName }
+    /// "Your ID": first 8 characters of the peer ID.
+    var yourID: String { identity.shortID }
+
+    // MARK: - UIEventSink
+
+    func presenceChanged(_ peers: [PeerPresence]) {
+        presence = Dictionary(uniqueKeysWithValues: peers.map { ($0.peerID, $0) })
+    }
+
+    func incomingMessage(in conversationID: UUID, isRequest: Bool) {
+        guard !isRequest else { return }
+        typing[conversationID] = nil
+        guard conversationID != selectedConversationID || !NSApp.isActive else { return }
+        unreadCounts[conversationID, default: 0] += 1
+        NSSound(named: "Pop")?.play()
+    }
+
+    func nudgeReceived(from deviceID: String, in conversationID: UUID) {
+        nudgePulse += 1
+        NSSound(named: "Tink")?.play()
+        NSApp.requestUserAttention(.criticalRequest)
+        activeNudge = "👋 \(conversations.displayName(for: deviceID)) nudged you"
+        nudgeClearTask?.cancel()
+        nudgeClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.activeNudge = nil
+        }
+    }
+
+    func typingChanged(deviceID: String, in conversationID: UUID, isTyping: Bool) {
+        let key = "\(conversationID.uuidString)|\(deviceID)"
+        typingExpiry[key]?.cancel()
+        if isTyping {
+            typing[conversationID, default: []].insert(deviceID)
+            typingExpiry[key] = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { return }
+                self?.typing[conversationID]?.remove(deviceID)
+            }
+        } else {
+            typing[conversationID]?.remove(deviceID)
+        }
+    }
+
+    func pendingKeyChanged(deviceID: String) {
+        pendingKeyRevision += 1
+    }
+
+    func verifyRequested(peerID: String) {
+        verifySheetPeerID = peerID
+        if !NSApp.isActive { NSApp.requestUserAttention(.criticalRequest) }
+    }
+
+    func fileProgress(messageID: UUID, fraction: Double) {
+        transferProgress[messageID] = fraction >= 1 ? nil : fraction
+    }
+
+    func showError(_ text: String) {
+        errorBanner = text
+        errorClearTask?.cancel()
+        errorClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.errorBanner = nil
+        }
+    }
+
+    // MARK: - Intents
+
+    func send(_ text: String, whisper: Bool, in conversationID: UUID) {
+        conversations.send(text: text, whisper: whisper, in: conversationID)
+    }
+
+    func sendFiles(_ urls: [URL], whisper: Bool, in conversationID: UUID) {
+        for url in urls {
+            Task { _ = await conversations.sendFile(url: url, whisper: whisper, in: conversationID) }
+        }
+    }
+
+    func sendNudge(in conversationID: UUID) {
+        Task { await conversations.sendNudge(in: conversationID) }
+    }
+
+    func draftChanged(_ draft: String, in conversationID: UUID) {
+        Task { await conversations.typingChanged(draft, in: conversationID) }
+    }
+
+    /// Nearby row: dial, pin on this user action, select the chat.
+    func openChat(withPeer peerID: String) {
+        guard openingPeerID == nil else { return }
+        openingPeerID = peerID
+        let name = presence[peerID]?.name ?? "that Mac"
+        Task {
+            let id = await router.openChat(withPeer: peerID)
+            openingPeerID = nil
+            if let id {
+                selectedConversationID = id
+            } else {
+                showError("Couldn't reach \(name)")
+            }
+        }
+    }
+
+    /// Connect by IP. Returns the peer ID to verify, or `nil` on failure.
+    func connect(toHost host: String, alias: String) async -> String? {
+        guard let id = await router.connect(toHost: host) else {
+            showError("No Iris found at \(host)")
+            return nil
+        }
+        if let conversation = conversations.conversation(id),
+           let deviceID = conversations.peerDeviceID(of: conversation),
+           let contact = conversations.contact(deviceID) {
+            if !alias.trimmingCharacters(in: .whitespaces).isEmpty {
+                conversations.rename(contact, to: alias)
+            }
+            selectedConversationID = id
+            return router.session(forDevice: deviceID)?.peerID
+        }
+        selectedConversationID = id
+        return nil
+    }
+
+    func rename(_ contact: Contact, to alias: String) {
+        conversations.rename(contact, to: alias)
+    }
+
+    func delete(_ contact: Contact) {
+        if selectedConversationID == Conversation.directID(localDeviceID, contact.deviceID) {
+            selectedConversationID = nil
+        }
+        conversations.delete(contact)
+    }
+
+    func deleteConversation(_ conversation: Conversation) {
+        if selectedConversationID == conversation.id { selectedConversationID = nil }
+        if !conversation.isGroup, let deviceID = conversations.peerDeviceID(of: conversation),
+           let contact = conversations.contact(deviceID) {
+            conversations.delete(contact)
+        } else {
+            conversations.deleteConversation(conversation)
+        }
+    }
+
+    func accept(_ request: Contact) {
+        router.acceptRequest(deviceID: request.deviceID)
+        selectedConversationID = Conversation.directID(localDeviceID, request.deviceID)
+    }
+
+    func decline(_ request: Contact) {
+        if selectedConversationID == Conversation.directID(localDeviceID, request.deviceID) {
+            selectedConversationID = nil
+        }
+        conversations.decline(request)
+    }
+
+    /// Opens VerifyView for a device's live session.
+    func verify(deviceID: String) {
+        guard let session = router.session(forDevice: deviceID) else {
+            showError("Not connected — both Macs must be online to verify.")
+            return
+        }
+        verifySheetPeerID = session.peerID
+    }
+
+    func createGroup(title: String, members: [String]) {
+        do {
+            let group = try conversations.createGroup(title: title, members: members)
+            selectedConversationID = group.id
+        } catch GroupError.tooManyMembers {
+            showError("A group can have at most 8 members.")
+        } catch {
+            showError("Only contacts can be added to a group.")
+        }
+    }
+
+    func addMember(_ deviceID: String, to group: Conversation) {
+        do { try conversations.addMember(deviceID, to: group) } catch { showError("Couldn't add that member.") }
+    }
+
+    func removeMember(_ deviceID: String, from group: Conversation) {
+        do { try conversations.removeMember(deviceID, from: group) } catch { showError("Only the admin can remove members.") }
+    }
+
+    func leave(_ group: Conversation) {
+        do { try conversations.leave(group) } catch { showError("The admin can't leave the group yet.") }
+    }
+
+    // MARK: - Commands (Phase 4)
+
+    /// What commands see for the current selection.
+    func commandContext() -> CommandContext? {
+        guard let services else { return nil }
+        var context = CommandContext(services: services)
+        context.hasRequests = !conversations.requests().isEmpty
+        guard let id = selectedConversationID else { return context }
+        if let room = rooms.rooms[id] {
+            context.roomID = id
+            context.isRoomCreator = room.creatorID == localDeviceID
+            return context
+        }
+        guard let conversation = conversations.conversation(id) else { return context }
+        context.conversation = conversation
+        if conversation.isGroup {
+            context.isAdmin = conversation.adminID == localDeviceID
+            context.anyMemberOnline = conversation.memberIDs.contains {
+                $0 != localDeviceID && router.isOnline(deviceID: $0)
+            }
+        } else if let deviceID = conversations.peerDeviceID(of: conversation) {
+            context.contact = conversations.contact(deviceID)
+            context.peerOnline = router.deliverableSession(for: deviceID, group: false) != nil
+            let session = router.session(forDevice: deviceID)
+            context.sessionPeerID = session?.peerID
+            if let peerID = session?.peerID { context.verifyDone = router.verifications[peerID] == .done }
+        }
+        return context
+    }
+
+    /// Runs a command and applies its effect. Returns `true` if it ran.
+    @discardableResult
+    func run(_ command: Command, argument: String = "") -> Bool {
+        guard let context = commandContext() else { return false }
+        apply(CommandRegistry.run(command, argument: argument, context: context))
+        return command.isAvailable(context)
+    }
+
+    /// "/whisper hi" typed in the chat input. Returns `false` if the line is
+    /// not a known command (it is then sent as text).
+    func runSlashLine(_ line: String) -> Bool {
+        guard let parsed = CommandRegistry.parse(line) else { return false }
+        run(parsed.0, argument: parsed.1)
+        return true
+    }
+
+    func apply(_ effect: CommandEffect) {
+        switch effect {
+        case .none:
+            break
+        case .showError(let text):
+            showError(text)
+        case .openSheet(.verify(let peerID)):
+            verifySheetPeerID = peerID
+        case .openSheet(.filePicker):
+            filePickerRequest += 1
+        case .openSheet(let sheet):
+            activeSheet = sheet
+        case .selectConversation(let id):
+            selectedConversationID = id
+        }
+    }
+
+    // MARK: - Rooms (Phase 5)
+
+    func createRoom(title: String, members: [String], durationSeconds: Int?) {
+        Task {
+            guard let created = await conversations.createRoom(title: title, members: members,
+                                                               durationSeconds: durationSeconds) else { return }
+            selectedConversationID = created.id
+            if !created.needsUpdate.isEmpty {
+                showError("Can't join (needs update): \(created.needsUpdate.joined(separator: ", "))")
+            }
+        }
+    }
+
+    func sendRoomMessage(_ text: String, in roomID: UUID) {
+        Task { _ = await conversations.sendRoomMessage(text, in: roomID) }
+    }
+
+    func endRoom(_ roomID: UUID) {
+        if selectedConversationID == roomID { selectedConversationID = nil }
+        Task { await conversations.endRoom(roomID) }
+    }
+
+    // MARK: - Display helpers
+
+    func title(of conversation: Conversation) -> String {
+        conversations.title(of: conversation)
+    }
+
+    func displayName(for deviceID: String) -> String {
+        conversations.displayName(for: deviceID)
+    }
+
+    func isOnline(deviceID: String) -> Bool {
+        router.isOnline(deviceID: deviceID)
+    }
+
+    func presence(forDevice deviceID: String) -> PeerPresence? {
+        guard let session = router.session(forDevice: deviceID) else { return nil }
+        return presence[session.peerID]
+    }
+
+    /// One line for the sidebar: the newest message, file or event.
+    func preview(of conversationID: UUID) -> (text: String, date: Date)? {
+        guard let message = conversations.latestMessage(in: conversationID) else { return nil }
+        let text: String
+        if let event = message.systemEvent {
+            text = event
+        } else if message.isWhisper && message.senderID != localDeviceID {
+            text = "Whisper"
+        } else if let name = message.attachmentName {
+            text = message.isImageAttachment ? "Photo" : name
+        } else {
+            text = message.text
+        }
+        let prefix = message.senderID == localDeviceID && !message.isSystem ? "You: " : ""
+        return (prefix + text, message.timestamp)
+    }
+
+    func typingNames(in conversationID: UUID) -> [String] {
+        (typing[conversationID] ?? []).map(displayName(for:)).sorted()
+    }
+
+    // MARK: - Attachments
+
+    func attachmentURL(for message: Message) -> URL? {
+        message.attachmentFile.map(attachments.url(for:))
+    }
+
+    func openAttachment(_ message: Message) {
+        guard let url = attachmentURL(for: message), FileManager.default.fileExists(atPath: url.path) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    func revealAttachment(_ message: Message) {
+        guard let url = attachmentURL(for: message) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    func saveAttachment(_ message: Message) {
+        guard let source = attachmentURL(for: message) else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = message.attachmentName ?? source.lastPathComponent
+        panel.canCreateDirectories = true
+        panel.begin { response in
+            guard response == .OK, let destination = panel.url else { return }
+            try? FileManager.default.removeItem(at: destination)
+            try? FileManager.default.copyItem(at: source, to: destination)
+        }
+    }
+
+    func copyImageAttachment(_ message: Message) {
+        guard let url = attachmentURL(for: message), let image = NSImage(contentsOf: url) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([image])
+    }
+}

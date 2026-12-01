@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Iris</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.social-networking</string>
+
+	<!-- REQUIRED: macOS (14 Sonoma+/15 Sequoia) shows a Local Network
+	     permission prompt the first time the app browses or advertises
+	     Bonjour services. Without this usage string + the service list
+	     below, discovery silently fails. -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Iris discovers other Macs on your Wi-Fi and exchanges end-to-end encrypted messages with them directly. Nothing ever leaves your local network.</string>
+
+	<!-- REQUIRED: every Bonjour service type the app browses for must be
+	     declared explicitly. -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_iris._tcp</string>
+	</array>
+
+	<!-- Sparkle (Technical Plan §12). SUPublicEDKey is empty until the
+	     author runs generate_keys (docs/RELEASING.md); the updater stays
+	     off while it is empty. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/Nabhyaraj-Sonagara/LanLink/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string></string>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUScheduledCheckInterval</key>
+	<integer>86400</integer>
+</dict>
+</plist>

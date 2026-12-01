@@ -51,20 +51,20 @@ jobs:
 
       - name: Archive
         run: |
-          xcodebuild archive -scheme LanLink -configuration Release \
-            -archivePath build/LanLink.xcarchive \
+          xcodebuild archive -scheme Iris -configuration Release \
+            -archivePath build/Iris.xcarchive \
             CURRENT_PROJECT_VERSION=$((1000 + GITHUB_RUN_NUMBER))
 
       - name: Export
         run: |
-          xcodebuild -exportArchive -archivePath build/LanLink.xcarchive \
+          xcodebuild -exportArchive -archivePath build/Iris.xcarchive \
             -exportPath build/export -exportOptionsPlist scripts/ExportOptions.plist
-          codesign --verify --deep --strict build/export/LanLink.app
+          codesign --verify --deep --strict build/export/Iris.app
 
       - name: DMG
         run: |
-          create-dmg --volname LanLink --app-drop-link 400 120 \
-            "build/LanLink-$MARKETING_VERSION.dmg" build/export/LanLink.app
+          create-dmg --volname Iris --app-drop-link 400 120 \
+            "build/Iris-$MARKETING_VERSION.dmg" build/export/Iris.app
 
       - name: Appcast
         env:
@@ -73,7 +73,7 @@ jobs:
           curl -fsSL -o sparkle.tar.xz \
             "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
           mkdir -p sparkle && tar -xf sparkle.tar.xz -C sparkle
-          mkdir -p build/appcast && cp "build/LanLink-$MARKETING_VERSION.dmg" build/appcast/
+          mkdir -p build/appcast && cp "build/Iris-$MARKETING_VERSION.dmg" build/appcast/
           echo "$SPARKLE_ED_PRIVATE_KEY" | sparkle/bin/generate_appcast --ed-key-file - \
             --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
             build/appcast
@@ -83,8 +83,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
-            "build/LanLink-$MARKETING_VERSION.dmg" build/appcast/appcast.xml \
-            --title "LanLink $MARKETING_VERSION" --generate-notes
+            "build/Iris-$MARKETING_VERSION.dmg" build/appcast/appcast.xml \
+            --title "Iris $MARKETING_VERSION" --generate-notes
 
       - name: Delete temporary keychain
         if: always()

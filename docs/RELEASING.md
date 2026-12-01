@@ -1,6 +1,6 @@
-# Releasing LanLink
+# Releasing Iris
 
-LanLink is distributed for free, outside the Mac App Store, with a
+Iris is distributed for free, outside the Mac App Store, with a
 **self-signed** code-signing certificate and **Sparkle** updates
 (design: `docs/designs/lanlink-v2.md`, Technical Plan §12). There is no
 paid Apple Developer ID, so friends approve the first launch once with
@@ -11,13 +11,13 @@ paid Apple Developer ID, so friends approve the first launch once with
 ### 1. Create the self-signed certificate
 
 1. Open **Keychain Access → Certificate Assistant → Create a Certificate…**
-2. Name: `LanLink Self-Signed` (exactly; `project.yml` and
+2. Name: `Iris Self-Signed` (exactly; `project.yml` and
    `scripts/ExportOptions.plist` use this name).
 3. Identity type: **Self-Signed Root**. Certificate type: **Code Signing**.
 4. Tick **Let me override defaults**, set the validity to **7300 days**
    (20 years) and accept the remaining defaults.
 5. In the **login** keychain, select the certificate *and* its private
-   key, then **File → Export Items…** as `LanLink.p12` with a strong
+   key, then **File → Export Items…** as `Iris.p12` with a strong
    password.
 
 Keep the `.p12` and its password in a password manager. If they are
@@ -38,7 +38,7 @@ mkdir sparkle && tar -xf sparkle.tar.xz -C sparkle
 ./sparkle/bin/generate_keys
 ```
 
-It prints a public key. Put it in `LanLink/Resources/Info.plist` as the
+It prints a public key. Put it in `Iris/Resources/Info.plist` as the
 value of `SUPublicEDKey` (it is empty until you do; the updater stays
 off while it is empty). Export the private key for CI:
 
@@ -56,7 +56,7 @@ environment secrets:
 
 | Secret | Value |
 | :--- | :--- |
-| `SIGNING_CERT_P12` | `base64 -i LanLink.p12` output |
+| `SIGNING_CERT_P12` | `base64 -i Iris.p12` output |
 | `SIGNING_CERT_PASSWORD` | the `.p12` password |
 | `SPARKLE_ED_PRIVATE_KEY` | contents of `sparkle_private_key.txt` |
 

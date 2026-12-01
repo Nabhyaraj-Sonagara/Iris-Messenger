@@ -1,8 +1,8 @@
 # XcodeGen manifest — run `xcodegen generate` in this directory to produce
-# LanLink.xcodeproj, then build the `LanLink` scheme.
-name: LanLink
+# Iris.xcodeproj, then build the `Iris` scheme.
+name: Iris
 options:
-  bundleIdPrefix: com.lanlink
+  bundleIdPrefix: com.iris
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
@@ -23,11 +23,11 @@ settings:
     SWIFT_UPCOMING_FEATURE_INFER_SENDABLE_FROM_CAPTURES: YES
 
 targets:
-  LanLink:
+  Iris:
     type: application
     platform: macOS
     sources:
-      - path: LanLink
+      - path: Iris
         excludes:
           - "Resources/Info.plist"
     dependencies:
@@ -36,51 +36,51 @@ targets:
         product: Sparkle
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lanlink.app
+        PRODUCT_BUNDLE_IDENTIFIER: com.iris.app
         GENERATE_INFOPLIST_FILE: NO
-        INFOPLIST_FILE: LanLink/Resources/Info.plist
-        CODE_SIGN_ENTITLEMENTS: LanLink/Resources/LanLink.entitlements
+        INFOPLIST_FILE: Iris/Resources/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Iris/Resources/Iris.entitlements
         ENABLE_HARDENED_RUNTIME: YES
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
         Release:
           CODE_SIGN_STYLE: Manual
-          CODE_SIGN_IDENTITY: "LanLink Self-Signed"
+          CODE_SIGN_IDENTITY: "Iris Self-Signed"
           DEVELOPMENT_TEAM: ""
 
   # Hostless unit tests: never launch the app, bind port 42424 or touch
   # the real Keychain. App sources are compiled straight into the bundle.
-  LanLinkTests:
+  IrisTests:
     type: bundle.unit-test
     platform: macOS
     sources:
-      - path: LanLinkTests
-      - path: LanLink/Security
-      - path: LanLink/Networking
-      - path: LanLink/Models
-      - path: LanLink/Support
-      - path: LanLink/Services
+      - path: IrisTests
+      - path: Iris/Security
+      - path: Iris/Networking
+      - path: Iris/Models
+      - path: Iris/Support
+      - path: Iris/Services
         optional: true
-      - path: LanLink/Commands
+      - path: Iris/Commands
         optional: true
     dependencies:
       - sdk: IOKit.framework
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lanlink.tests
+        PRODUCT_BUNDLE_IDENTIFIER: com.iris.tests
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_STYLE: Automatic
 
 schemes:
-  LanLink:
+  Iris:
     build:
       targets:
-        LanLink: all
-        LanLinkTests: [test]
+        Iris: all
+        IrisTests: [test]
     test:
       gatherCoverageData: true
       coverageTargets:
-        - LanLinkTests
+        - IrisTests
       targets:
-        - LanLinkTests
+        - IrisTests

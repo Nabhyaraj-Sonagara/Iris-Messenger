@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App Sandbox with both directions of network access:
+	     - client: NWConnection dials to peers + NWBrowser discovery
+	     - server: NWListener accepts inbound connections + advertises
+	       the _iris._tcp Bonjour service -->
+	<key>com.apple.security.app-sandbox</key>
+	<true/>
+	<key>com.apple.security.network.client</key>
+	<true/>
+	<key>com.apple.security.network.server</key>
+	<true/>
+	<!-- File sharing: read files the user picks/drops to send them, and
+	     write to locations the user chooses in "Save As…". Also covers
+	     picking a custom chat background photo. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
+	<true/>
+	<!-- Sparkle's installer XPC services in a sandboxed app. -->
+	<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spks</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER)-spki</string>
+	</array>
+</dict>
+</plist>

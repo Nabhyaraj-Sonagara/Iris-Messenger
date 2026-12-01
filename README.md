@@ -1,4 +1,4 @@
-# LanLink
+# Iris
 
 A minimalist, end-to-end encrypted LAN messenger for macOS. No phone
 numbers, no accounts, no cloud: messages travel directly between Macs on
@@ -8,14 +8,14 @@ whispers.
 
 ## Install
 
-1. Download the latest `LanLink-x.y.z.dmg` from
+1. Download the latest `Iris-x.y.z.dmg` from
    [Releases](https://github.com/Nabhyaraj-Sonagara/LanLink/releases/latest).
-2. Open it and drag **LanLink** to **Applications**.
-3. Open LanLink. macOS says it "cannot verify the developer", because
-   LanLink is free and signed with its own certificate instead of a paid
+2. Open it and drag **Iris** to **Applications**.
+3. Open Iris. macOS says it "cannot verify the developer", because
+   Iris is free and signed with its own certificate instead of a paid
    Apple Developer ID. Click **Done**, then open **System Settings →
    Privacy & Security**, scroll down and click **Open Anyway** next to
-   LanLink. You only do this once; updates install themselves through
+   Iris. You only do this once; updates install themselves through
    Sparkle (Settings → General).
 4. Approve the **Local Network** prompt on both Macs.
 
@@ -24,30 +24,34 @@ whispers.
 
 ## Using it
 
-- **Your ID** — the first 8 characters of your key's fingerprint — is in
-  the sidebar footer and the menu bar.
-- Macs on your network appear under **Nearby**. Click one to start a chat;
-  that click is what saves (pins) its key.
-- Messages from a Mac you haven't chatted with go to **Requests** at the
-  bottom of the sidebar — no sound, no badge — where you Accept or Decline.
-- **Verify**: the shield button in a chat (or right-click → Verify…) runs a
-  safety-code check. Both Macs show four emoji; if they match, the key is
-  the right one. If a contact's key ever changes, its chats show a banner
-  until you verify and accept or keep the old key.
-- **Groups**: the people button in the sidebar toolbar. Pick up to 7
-  contacts; you're the admin and can add or remove members.
+- Macs on your network appear as avatars under **Nearby** at the top of
+  the sidebar. Click one to start a chat; that click is what saves (pins)
+  its key. Drop files on a contact's avatar to send them.
+- **This Mac** is at the bottom of the sidebar; click it to copy **your
+  ID** (the first 8 characters of your key's fingerprint).
+- Messages from a Mac you haven't chatted with go to **Message Requests**
+  in the chat list — no sound, no badge — where you Accept or Decline.
+- **Verify**: the seal button in a chat's toolbar (or right-click →
+  Verify…) runs a safety-code check. Both Macs show four emoji; if they
+  match, the key is the right one. If a contact's key ever changes, its
+  chat shows a banner until you verify and accept or keep the old key.
+- **New** (✎ in the sidebar toolbar): a group of up to 8 (you're the
+  admin), a room (temporary, never saved), or a connection by IP address.
+- **⌘K** searches chats and runs commands; type **/** in a chat for the
+  same commands (`/nudge`, `/whisper`, `/room 30m`, `/verify`, …).
 - Messages wait in an outbox for up to 7 days and are sent as soon as the
-  other Mac is reachable. A single check is "sent", a filled check is
-  "delivered" (saved on their Mac).
-- **Files** (📎 or drag and drop): up to 100 MB one-to-one, 25 MB in groups.
-  **Nudge** (👋) bounces their Dock and menu bar icon. **Whisper** (🌙)
-  blurs the message until they hover over it.
+  other Mac is reachable. Under your last message you'll see Sending,
+  Sent or Delivered (saved on their Mac).
+- The **+** button next to the message field sends a **file** (up to
+  100 MB one-to-one, 25 MB in groups; or drag and drop), a **nudge**
+  (bounces their Dock and menu bar icon), or turns on **whisper** (the
+  message stays blurred until they hover over it).
 
 ## If discovery doesn't work
 
-Strict networks (client isolation, mDNS filtering) block Bonjour. Use the
-**＋** toolbar button (**Connect by IP**) and enter the other Mac's IP
-address or host name. LanLink dials TCP port **42424**, runs the same
+Strict networks (client isolation, mDNS filtering) block Bonjour. Use
+**New → Connect by IP Address…** in the sidebar toolbar and enter the other Mac's IP
+address or host name. Iris dials TCP port **42424**, runs the same
 encrypted handshake, and offers to verify straight away. Also check that
 System Settings → Network → Firewall allows incoming connections.
 
@@ -64,21 +68,21 @@ xcodegen generate
 ```
 
 ```bash
-open LanLink.xcodeproj
+open Iris.xcodeproj
 ```
 
-Build and run the **LanLink** scheme. ⌘U runs the unit tests (they never
+Build and run the **Iris** scheme. ⌘U runs the unit tests (they never
 launch the app or touch your real Keychain or data). CI runs the same
 tests on every push (`.github/workflows/ci.yml`); releases are described in
 [docs/RELEASING.md](docs/RELEASING.md).
 
-## Customization & Liquid Glass
+## Design
 
-**Settings (⌘,) → Appearance**: bubble themes, chat backgrounds (gradients
-or your own photo), Light/Dark override, and Liquid Glass surfaces (the
-real `glassEffect` on macOS 26 when built with Xcode 26; a material
-approximation on macOS 14/15). **Settings → General**: launch at login,
-automatic updates, version.
+Iris follows Apple's Liquid Glass design: controls that float over
+content (the message field, the ⌘K panel, notices) are glass on macOS 26
+and translucent on macOS 14–15; content stays plain. **Settings (⌘,) →
+Appearance**: Light/Dark, accent colour, and an optional chat wallpaper.
+**Settings → General**: open at login, automatic updates.
 
 ## Security model
 

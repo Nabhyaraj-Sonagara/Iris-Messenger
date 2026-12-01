@@ -17,14 +17,14 @@ jobs:
 
       - name: Generate safety-code alphabet if missing
         run: |
-          if [ ! -f LanLink/Security/SafetyCodeAlphabet.json ]; then
+          if [ ! -f Iris/Security/SafetyCodeAlphabet.json ]; then
             curl -fsSL https://unicode.org/Public/emoji/13.0/emoji-test.txt -o scripts/emoji-test-13.0.txt
             shasum -a 256 scripts/emoji-test-13.0.txt
-            swift scripts/make_alphabet.swift scripts/emoji-test-13.0.txt > LanLink/Security/SafetyCodeAlphabet.json
+            swift scripts/make_alphabet.swift scripts/emoji-test-13.0.txt > Iris/Security/SafetyCodeAlphabet.json
             echo "ALPHABET-JSON-BEGIN"
-            cat LanLink/Security/SafetyCodeAlphabet.json
+            cat Iris/Security/SafetyCodeAlphabet.json
             echo "ALPHABET-JSON-END"
-            shasum -a 256 LanLink/Security/SafetyCodeAlphabet.json
+            shasum -a 256 Iris/Security/SafetyCodeAlphabet.json
           fi
 
       - name: Generate project
@@ -36,7 +36,7 @@ jobs:
         run: |
           mkdir -p build
           set +e
-          xcodebuild test -scheme LanLink -destination 'platform=macOS' \
+          xcodebuild test -scheme Iris -destination 'platform=macOS' \
             -enableCodeCoverage YES -resultBundlePath build/tests.xcresult \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
             -maximum-test-execution-time-allowance 120 \
@@ -47,7 +47,7 @@ jobs:
           tail -n 60 build/xcodebuild.log
           echo "::endgroup::"
           echo "==== Diagnostics ===="
-          grep -E "(error|warning):" build/xcodebuild.log | sed -E 's#^.*/LanLink/(LanLink|LanLinkTests)/#\1/#' | sort -u | head -n 150 || true
+          grep -E "(error|warning):" build/xcodebuild.log | sed -E 's#^.*/(Iris|IrisTests)/#\1/#' | sort -u | head -n 150 || true
           echo "==== Test failures ===="
           grep -E "error: -\[|Test Case .* failed|failed \(|exceeded execution time" build/xcodebuild.log | head -n 80 || true
           grep -E "Executed [0-9]+ tests" build/xcodebuild.log | tail -n 2 || true
@@ -83,13 +83,13 @@ jobs:
         run: |
           mkdir -p build
           set +e
-          xcodebuild test -scheme LanLink -destination 'platform=macOS' \
+          xcodebuild test -scheme Iris -destination 'platform=macOS' \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
             CODE_SIGNING_ALLOWED=NO > build/xcodebuild.log 2>&1
           status=$?
           set -e
           echo "==== Diagnostics ===="
-          grep -E "(error|warning):" build/xcodebuild.log | sed -E 's#^.*/LanLink/(LanLink|LanLinkTests)/#\1/#' | sort -u | head -n 150 || true
+          grep -E "(error|warning):" build/xcodebuild.log | sed -E 's#^.*/(Iris|IrisTests)/#\1/#' | sort -u | head -n 150 || true
           echo "==== Test failures ===="
           grep -E "error: -\[|Test Case .* failed" build/xcodebuild.log | head -n 80 || true
           grep -E "Executed [0-9]+ tests" build/xcodebuild.log | tail -n 1 || true

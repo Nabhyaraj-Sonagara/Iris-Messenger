@@ -1,4 +1,4 @@
-# LanLink v2 — implementation notes (Phases 0–6)
+# Iris v2 — implementation notes (Phases 0–6)
 
 How the code differs from `docs/designs/lanlink-v2.md`, and what is left
 for the author. Items are numbered as in the design's Detailed
@@ -20,19 +20,19 @@ durable outbox of item 35 is there from the start. Consequences:
 
 | Item | Plan | Code | Why |
 | :--- | :--- | :--- | :--- |
-| 1 | strict concurrency + warnings as errors | same, plus `SWIFT_UPCOMING_FEATURE_INFER_SENDABLE_FROM_CAPTURES` (SE-0418) | Xcode 16.2 flags every SwiftData `#Predicate` key path as non-`Sendable` otherwise. All fetch descriptors live in `LanLink/Models/Queries.swift`. |
+| 1 | strict concurrency + warnings as errors | same, plus `SWIFT_UPCOMING_FEATURE_INFER_SENDABLE_FROM_CAPTURES` (SE-0418) | Xcode 16.2 flags every SwiftData `#Predicate` key path as non-`Sendable` otherwise. All fetch descriptors live in `Iris/Models/Queries.swift`. |
 | 5 | vendor `scripts/emoji-test-13.0.txt` | not vendored; `scripts/make_alphabet.swift` documents the source URL and its SHA-256 (`dbd8a566…`) | unicode.org was unreachable from the build container; CI generated the JSON with the same script. `SafetyCodeAlphabet.json` is committed and its SHA-256 is pinned in `SafetyCodeTests`. |
 | 5 | `BundleToken.swift` | `BundleToken` is in `SafetyCode.swift` | one less file. |
 | 7, 9, 12 | `Sealer`, `PeerConnection`, `FileStreamer`, `FileAssembler` not `Sendable` | `PeerConnection`, `FileStreamer`, `FileAssembler` are `@unchecked Sendable` (still queue-confined) | Network's callbacks are `@Sendable`. |
 | 6 | `SessionKeys: Sendable` | `@unchecked Sendable` | CryptoKit's `SymmetricKey` isn't marked `Sendable`. |
 | 11a | `MessageRouter.init(…)` starts consuming events | `router.start()` is called by `AppModel` after wiring | tests drive `router.handle(_:)` directly. |
-| 13 | attachments in `LanLink/Attachments` | `LanLink/Attachments-v2` | so v1's `Attachments/` folder can be moved to the v1 backup untouched. |
+| 13 | attachments in `Iris/Attachments` | `Iris/Attachments-v2` | so v1's `Attachments/` folder can be moved to the v1 backup untouched. |
 | 19 | `UIEventSink.nudgeReceived(from:)`, `typingChanged(deviceID:isTyping:)` | both also take the conversation ID | group nudges and typing (item 38). |
 | 23 | `scripts/make_icon.swift` | `scripts/make_icon.py` (Pillow) | the icon was drawn in the Linux build container; the PNGs are committed. |
-| 30 | tag check reads `.targets.LanLink.settings.base.MARKETING_VERSION` | reads `.settings.base.MARKETING_VERSION` | the version moved to project-level settings so both targets share it. |
+| 30 | tag check reads `.targets.Iris.settings.base.MARKETING_VERSION` | reads `.settings.base.MARKETING_VERSION` | the version moved to project-level settings so both targets share it. |
 | 38 | `leave` for every member | the admin can't leave (`GroupError.adminCannotLeave`) | the design doesn't say who becomes admin. |
 | 43 | `Command.isAvailable` | `unavailableReason` (nil = available) | the palette shows why a command is greyed out. |
-| 43 | `TrustActions.startVerify`; `CommandContext` with 4 fields | no `startVerify` (`/verify` opens the sheet); the context also carries the open room, the live session's peer ID, verify state and whether requests exist | needed to decide `/room end`, `/verify`, `/key` and `/requests` availability. The real actions are `LiveActions` in `LanLink/Commands/AppServices.swift`. |
+| 43 | `TrustActions.startVerify`; `CommandContext` with 4 fields | no `startVerify` (`/verify` opens the sheet); the context also carries the open room, the live session's peer ID, verify state and whether requests exist | needed to decide `/room end`, `/verify`, `/key` and `/requests` availability. The real actions are `LiveActions` in `Iris/Commands/AppServices.swift`. |
 | 46 | `createRoom(...) -> UUID` | `async -> RoomCreation?` (ID plus who "needs update") | the roster is sent live before returning. |
 | 46 | Room option in the group composer | `/room` and the ⌘K palette only | one way in is enough for now. |
 
@@ -42,7 +42,7 @@ The interface was redone on Apple's Liquid Glass guidance:
 
 * Glass is used only for controls floating over content: the composer,
   toasts, the ⌘K palette, banners. Messages and lists are never glass.
-  `glassSurface(in:)` and `GlassGroup` in `LanLink/Theme/Theme.swift` use
+  `glassSurface(in:)` and `GlassGroup` in `Iris/Theme/Theme.swift` use
   the real `glassEffect` / `GlassEffectContainer` on macOS 26 (behind
   `#if compiler(>=6.2)`, so Xcode 16 still builds) and a translucent
   material on macOS 14–15. Reduce Transparency gives solid controls, so
@@ -55,9 +55,25 @@ The interface was redone on Apple's Liquid Glass guidance:
   `ChatLayout` (day headers, message runs) replace them, with tests.
 * Bubble themes became one accent colour (System by default); old choices
   carry over. Wallpapers stay, off by default.
-* New icon: two glass speech bubbles on a blue squircle
-  (`scripts/make_icon.py`). Flat SVG layers for Icon Composer are in
-  `design/icon/`.
+
+## Renamed: LanLink → Iris
+
+Everything was renamed, internals included: the Xcode project, target,
+scheme and folders (`Iris/`, `IrisTests/`), the bundle ID
+(`com.iris.app`), the Keychain item (`com.iris.identity`), the data
+folder (`~/Library/Application Support/Iris`, store `Iris-v2.store`),
+the Bonjour type (`_iris._tcp`), the handshake HKDF label
+(`Iris-v2 session`) and the device-ID salt (`Iris-device|`). Builds
+called LanLink and builds called Iris therefore can't see each other, and
+the first Iris launch starts with a new identity and no history. The
+GitHub repository keeps its name, so the Sparkle feed URL is unchanged.
+The design documents under `docs/designs/` keep the old name; they
+record the design as it was written.
+
+The icon is an iris: Iris was the messenger of the Greek gods and the
+goddess of the rainbow. It's a full spectrum, finely striated, around a
+glass pupil with a catchlight, on a midnight squircle. It's drawn by
+`scripts/make_icon.py`; the 1024 px master is `design/icon/icon-1024.png`.
 
 ## Left for the author
 
@@ -65,7 +81,7 @@ These need your Mac, your accounts or your secrets (see `docs/RELEASING.md`):
 
 1. **Spike (item 28)** on macOS 14, 15 and 26: install from a DMG, update
    through Sparkle, and record Q1–Q3 in the design's Open Questions.
-2. **Self-signed certificate** `LanLink Self-Signed`, exported as `.p12`.
+2. **Self-signed certificate** `Iris Self-Signed`, exported as `.p12`.
 3. **Sparkle keys**: run `generate_keys`, put the public key in
    `Info.plist` (`SUPublicEDKey`, empty until then — the updater stays off).
 4. **GitHub**: create the `release` environment (you as required reviewer)
@@ -75,11 +91,6 @@ These need your Mac, your accounts or your secrets (see `docs/RELEASING.md`):
 6. **Manual CUJ checks on two Macs** (CUJ 1–5): CI runs unit and loopback
    tests only; it cannot check Bonjour across two machines, the Local
    Network prompt, Gatekeeper or the UI.
-7. **Optional, macOS 26 icon:** build `LanLink/Resources/AppIcon.icon` in
-   Icon Composer from `design/icon/bubble-back.svg` and `bubble-front.svg`
-   on a blue gradient fill (#58B0FF → #164AE2), then push it; the build
-   settings still need wiring for it (project.yml, and Xcode 16.2 in CI
-   can't compile `.icon` files).
-8. After the first `v2.0.0` release, run the exported app once with
-   `--lanlink-write-fixture-store <dir>` and commit the result to
-   `LanLinkTests/Fixtures/store-v2.0.0/` (item 30 step 11).
+7. After the first `v2.0.0` release, run the exported app once with
+   `--iris-write-fixture-store <dir>` and commit the result to
+   `IrisTests/Fixtures/store-v2.0.0/` (item 30 step 11).

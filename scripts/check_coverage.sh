@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails if line coverage is below 90% for the security- and policy-critical
-# files (design item 29a). Reads only the LanLinkTests target's entries:
+# files (design item 29a). Reads only the IrisTests target's entries:
 # the app sources are compiled into the test bundle, so the app target's
 # copy of the same files always shows 0%. Missing files are skipped.
 set -euo pipefail
@@ -13,7 +13,7 @@ REPORT="$(xcrun xccov view --report --json "$RESULT")"
 failed=0
 for file in "${FILES[@]}"; do
   coverage="$(echo "$REPORT" | jq -r --arg f "$file" '
-    [.targets[] | select(.name | startswith("LanLinkTests")) | .files[] | select(.name == $f) | .lineCoverage] | first // empty')"
+    [.targets[] | select(.name | startswith("IrisTests")) | .files[] | select(.name == $f) | .lineCoverage] | first // empty')"
   if [ -z "$coverage" ]; then
     echo "skip  $file (not in this build)"
     continue
