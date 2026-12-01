@@ -11,14 +11,12 @@ struct RecoveryView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 40))
-                .foregroundStyle(.orange)
+            IrisMark(size: 56)
             switch kind {
             case .store(let error):
-                Text("Iris can't open its message store").font(.title2.weight(.semibold))
+                Text("Iris can't open its message store").serif(.titleSerif)
                 Text(error.localizedDescription)
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.irisCallout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 HStack {
                     Button("Quit") { NSApplication.shared.terminate(nil) }
                     Button("Reveal Data Folder") {
@@ -30,9 +28,9 @@ struct RecoveryView: View {
                     .keyboardShortcut(.defaultAction)
                 }
             case .identity(let error):
-                Text("Iris can't read its identity key").font(.title2.weight(.semibold))
+                Text("Iris can't read its identity key").serif(.titleSerif)
                 Text(error.localizedDescription)
-                    .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    .font(.irisCallout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 HStack {
                     Button("Retry") { run { await app.retry() } }
                         .keyboardShortcut(.defaultAction)
@@ -41,8 +39,9 @@ struct RecoveryView: View {
             }
         }
         .disabled(working)
-        .padding(40)
+        .padding(Space.s8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Palette.surface)
         .confirmationDialog("Create a new identity?", isPresented: $confirmingNewIdentity) {
             Button("Create New Identity", role: .destructive) { run { await app.createNewIdentity() } }
         } message: {

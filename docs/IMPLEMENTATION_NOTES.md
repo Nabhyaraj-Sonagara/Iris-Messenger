@@ -70,10 +70,46 @@ GitHub repository keeps its name, so the Sparkle feed URL is unchanged.
 The design documents under `docs/designs/` keep the old name; they
 record the design as it was written.
 
-The icon is an iris: Iris was the messenger of the Greek gods and the
-goddess of the rainbow. It's a full spectrum, finely striated, around a
-glass pupil with a catchlight, on a midnight squircle. It's drawn by
-`scripts/make_icon.py`; the 1024 px master is `design/icon/icon-1024.png`.
+## The Iris design system
+
+The interface was rebuilt on the Iris design system (tokens, brand book
+and components kept outside the repository). In code:
+
+* `Iris/Theme/Theme.swift` holds the tokens. `Palette` colours each have
+  Light, Dark and Increased-contrast values (dynamic `NSColor`s matched
+  on the four aqua appearances); text uses the system label colours, and
+  the accent is the `AccentColor` asset (`ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME`),
+  so a person's own accent choice wins. `Space`, `Radius`, the `Font.iris*`
+  styles, `serif(_:)` for Cormorant Garamond (stepping up a weight with
+  Bold Text), `Motion`, `glassSurface`, `prismRim` and `surfaceBackground`
+  (which uses `backgroundExtensionEffect` on macOS 26) live there too.
+* `Iris/Views/Components.swift`: the mark, `PresenceDot`, `UnreadBadge`,
+  `SignalBars` (three bars replacing the Wi-Fi glyph), `NoticeCapsule`,
+  `IconButtonStyle`, `SheetScaffold`, `DayHeader` ("Today 9:41").
+* The sidebar is Devices, Groups, Rooms and Nearby as rows with presence
+  dots, IDs and latency; avatars and the Nearby shelf are gone.
+  `PeerAppearance.initials`/`hue` are no longer drawn but stay, with their
+  tests, for now.
+* Bubbles tighten the sender-side corner inside a run, cap at 72% of the
+  thread or 440 pt, and only a message that just arrived animates (rise
+  4 pt, 180 ms). Your bubbles have the prism rim.
+* The composer is one glass capsule: Nudge, Attach, the field, Whisper
+  Mode and Send. Whisper Mode is now per conversation in the view model,
+  so the Conversation menu (⌃⌘W) and the composer share it.
+* Every toolbar and composer action is a menu command with a shortcut
+  (File › Add Device… ⌘N, the Conversation menu, View › Text Size).
+* The in-app Light/Dark switch, accent swatches and chat wallpapers are
+  removed: the design system follows the system appearance and keeps the
+  conversation on `surface`. Old wallpaper files in
+  `~/Library/Application Support/Iris/Backgrounds` are left in place.
+* Settings › Messages has the Text Size slider (85%–200%).
+
+The icon is built from the design system's three layers in
+`design/icon/icon-layer-*.svg` (a pale field, three spectrum bands, the
+accent disc at their foot). `scripts/make_icon.py` renders them onto the
+macOS icon grid for the asset catalog; for an Icon Composer `.icon`
+(macOS 26), import the three SVGs as layers and let Icon Composer add the
+glass. `design/icon/iris-mark.svg` is the mark used in the app.
 
 ## Left for the author
 

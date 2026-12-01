@@ -1,45 +1,68 @@
 import SwiftUI
 import SwiftData
 
-/// The sidebar: Macs nearby as a shelf of avatars, then rooms and chats
-/// (newest first, with a preview line), message requests, and "This Mac".
+/// The floating glass sidebar: Devices (Macs you message), Groups, Rooms,
+/// then Nearby (Macs on the network you haven't messaged), with This Mac
+/// at the foot. macOS 26 draws it as a Liquid Glass panel over the chat.
 struct SidebarView: View {
     @Binding var selection: UUID?
 
     @Environment(IrisViewModel.self) private var viewModel
+    @Environment(MessageRouter.self) private var router
     @Environment(\.localDeviceID) private var localDeviceID
     @Query(sort: \Conversation.lastActivityAt, order: .reverse) private var conversations: [Conversation]
     @Query(sort: \Contact.createdAt) private var contacts: [Contact]
 
     @State private var search = ""
-    @State private var showingAddSheet = false
     @State private var showingRequests = false
-    @State private var renameTarget: Contact?
-    @State private var renameText = ""
-    @State private var isRenaming = false
 
     private var contactsByDevice: [String: Contact] {
         Dictionary(contacts.map { ($0.deviceID, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// Chats with accepted contacts, and groups, filtered by the search.
-    private var visibleConversations: [Conversation] {
-        let byDevice = contactsByDevice
+    private func matches(_ text: String) -> Bool {
         let query = search.trimmingCharacters(in: .whitespaces)
-        return conversations.filter { conversation in
-            if !conversation.isGroup {
-                guard let other = conversation.memberIDs.first(where: { $0 != localDeviceID }),
-                      let contact = byDevice[other], !contact.isRequest else { return false }
-            }
-            return query.isEmpty || viewModel.title(of: conversation).localizedCaseInsensitiveContains(query)
+        return query.isEmpty || text.localizedCaseInsensitiveContains(query)
+    }
+
+    private struct DeviceItem: Identifiable {
+        let conversation: Conversation
+        let contact: Contact
+        var id: UUID { conversation.id }
+    }
+
+    /// One-to-one chats with accepted contacts.
+    private var devices: [DeviceItem] {
+        let byDevice = contactsByDevice
+        return conversations.compactMap { conversation -> DeviceItem? in
+            guard !conversation.isGroup,
+                  let other = conversation.memberIDs.first(where: { $0 != localDeviceID }),
+                  let contact = byDevice[other], !contact.isRequest,
+                  matches(contact.displayName) || matches(contact.peerID) else { return nil }
+            return DeviceItem(conversation: conversation, contact: contact)
         }
     }
 
-    private var visibleRooms: [Room] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        return viewModel.rooms.sortedRooms.filter {
-            query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)
+    private var groups: [Conversation] {
+        conversations.filter { $0.isGroup && matches(viewModel.title(of: $0)) }
+    }
+
+    private var rooms: [Room] {
+        viewModel.rooms.sortedRooms.filter { matches($0.title) }
+    }
+
+    /// Reachable Macs that aren't accepted contacts yet.
+    private var nearby: [NearbyPeer] {
+        let byDevice = contactsByDevice
+        let byPeer = Dictionary(contacts.map { ($0.peerID, $0) }, uniquingKeysWith: { first, _ in first })
+        return viewModel.presence.values.compactMap { presence -> NearbyPeer? in
+            let deviceID = router.session(forPeer: presence.peerID)?.deviceID
+            let contact = deviceID.flatMap { byDevice[$0] } ?? byPeer[presence.peerID]
+            if let contact, !contact.isRequest { return nil }
+            let peer = NearbyPeer(peerID: presence.peerID, name: presence.name, latency: presence.latency)
+            return matches(peer.name ?? "") || matches(peer.peerID) ? peer : nil
         }
+        .sorted { ($0.name ?? "~", $0.peerID) < ($1.name ?? "~", $1.peerID) }
     }
 
     private var requestCount: Int {
@@ -50,39 +73,63 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        let devices = self.devices
+        let groups = self.groups
+        let rooms = self.rooms
+        let nearby = self.nearby
+        let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
+
         List(selection: $selection) {
-            if search.isEmpty {
-                NearbyShelf()
+            Section {
+                ForEach(devices) { item in
+                    deviceRow(item.conversation, item.contact).tag(item.conversation.id)
+                }
+                if requestCount > 0 && !searching {
+                    Button { showingRequests = true } label: { RequestsRow(count: requestCount) }
+                        .buttonStyle(.plain)
+                }
+            } header: {
+                if !devices.isEmpty || requestCount > 0 { SectionLabel("Devices") }
             }
 
-            if !visibleRooms.isEmpty {
-                Section("Rooms") {
-                    ForEach(visibleRooms) { room in
+            if !groups.isEmpty {
+                Section {
+                    ForEach(groups) { group in
+                        groupRow(group).tag(group.id)
+                    }
+                } header: { SectionLabel("Groups") }
+            }
+
+            if !rooms.isEmpty {
+                Section {
+                    ForEach(rooms) { room in
                         RoomRow(room: room).tag(room.id)
                     }
-                }
+                } header: { SectionLabel("Rooms") }
             }
 
             Section {
-                ForEach(visibleConversations) { conversation in
-                    conversationRow(conversation).tag(conversation.id)
+                if nearby.isEmpty && !searching {
+                    Text("Looking for nearby Macs…")
+                        .font(.irisCaption)
+                        .foregroundStyle(Palette.inkFaint)
+                        .padding(.vertical, Space.s1)
                 }
-                if requestCount > 0 && search.isEmpty {
-                    Button { showingRequests = true } label: {
-                        RequestsRow(count: requestCount)
+                ForEach(nearby) { peer in
+                    Button { viewModel.openChat(withPeer: peer.peerID) } label: {
+                        NearbyRow(peer: peer, isOpening: viewModel.openingPeerID == peer.peerID)
                     }
                     .buttonStyle(.plain)
+                    .help("Start a chat with \(peer.name ?? "this Mac")")
                 }
-            } header: {
-                if !visibleConversations.isEmpty || requestCount > 0 { Text("Chats") }
-            }
+            } header: { SectionLabel("Nearby") }
 
-            if visibleConversations.isEmpty && visibleRooms.isEmpty && !search.isEmpty {
-                Text("No chats match “\(search)”")
-                    .font(.callout)
+            if searching && devices.isEmpty && groups.isEmpty && rooms.isEmpty && nearby.isEmpty {
+                Text("Nothing matches “\(search)”")
+                    .font(.irisCallout)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 20)
+                    .padding(.top, Space.s5)
             }
         }
         .listStyle(.sidebar)
@@ -91,135 +138,142 @@ struct SidebarView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { viewModel.activeSheet = .groupComposer } label: {
-                        Label("New Group…", systemImage: "person.2")
-                    }
-                    Button { viewModel.activeSheet = .roomComposer(durationSeconds: nil) } label: {
-                        Label("New Room…", systemImage: "timer")
-                    }
-                    Divider()
-                    Button { showingAddSheet = true } label: {
-                        Label("Connect by IP Address…", systemImage: "network")
-                    }
+                    Button("Add Device…") { viewModel.showingAddDevice = true }
+                    Button("New Group…") { viewModel.activeSheet = .groupComposer }
+                    Button("New Room…") { viewModel.activeSheet = .roomComposer(durationSeconds: nil) }
                 } label: {
-                    Label("New", systemImage: "square.and.pencil")
+                    Label("Add", systemImage: "plus")
                 }
-                .help("New group, room or connection")
+                .help("Add a device, or start a group or room")
             }
         }
-        .sheet(isPresented: $showingAddSheet) { AddDeviceView() }
         .sheet(isPresented: $showingRequests) { RequestsView() }
-        .alert("Rename", isPresented: $isRenaming) {
-            TextField("Name", text: $renameText, prompt: Text("John's MacBook"))
-            Button("Save") {
-                if let target = renameTarget { viewModel.rename(target, to: renameText) }
-                renameTarget = nil
-            }
-            Button("Cancel", role: .cancel) { renameTarget = nil }
-        } message: {
-            Text("Choose a name for this Mac. Only you see it.")
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) { ThisMacFooter() }
     }
 
-    @ViewBuilder
-    private func conversationRow(_ conversation: Conversation) -> some View {
-        let other = conversation.isGroup ? nil : conversation.memberIDs.first { $0 != localDeviceID }
-        let contact = other.flatMap { contactsByDevice[$0] }
-        let typingNames = viewModel.typingNames(in: conversation.id)
-        let preview = viewModel.preview(of: conversation.id)
-        ConversationRow(title: viewModel.title(of: conversation),
-                        avatar: conversation.isGroup ? .group : .person(name: viewModel.title(of: conversation)),
-                        avatarKey: other ?? conversation.id.uuidString,
-                        isOnline: other.map { viewModel.isOnline(deviceID: $0) },
-                        isVerified: contact?.trust == .verified,
-                        hasPendingKey: contact?.pendingPublicKey != nil,
-                        preview: typingNames.isEmpty ? preview?.text : nil,
-                        typing: typingNames.isEmpty ? nil : typingNames.joined(separator: ", "),
-                        date: preview?.date,
-                        unread: viewModel.unreadCounts[conversation.id] ?? 0)
+    private func deviceRow(_ conversation: Conversation, _ contact: Contact) -> some View {
+        let presence = viewModel.presence(forDevice: contact.deviceID)
+        return DeviceRow(title: contact.alias?.isEmpty == false || contact.deviceName?.isEmpty == false
+                            ? contact.displayName : nil,
+                         shortID: String(contact.peerID.prefix(8)),
+                         online: presence != nil,
+                         typing: !viewModel.typingNames(in: conversation.id).isEmpty,
+                         unread: viewModel.unreadCounts[conversation.id] ?? 0,
+                         latency: presence?.latency,
+                         keyChanged: contact.pendingPublicKey != nil)
+            .dropDestination(for: URL.self) { urls, _ in
+                viewModel.sendFiles(urls, whisper: viewModel.isWhispering(in: conversation.id), in: conversation.id)
+                return true
+            }
             .contextMenu {
-                if let contact {
-                    Button("Rename…") {
-                        renameTarget = contact
-                        renameText = contact.alias ?? ""
-                        isRenaming = true
-                    }
-                    Button("Verify…") { viewModel.verify(deviceID: contact.deviceID) }
-                    Divider()
-                }
+                Button("Rename Device…") { viewModel.renameTarget = contact }
+                Button("Encryption Details…") { viewModel.verify(deviceID: contact.deviceID) }
+                Divider()
                 Button("Delete", role: .destructive) { viewModel.deleteConversation(conversation) }
+            }
+    }
+
+    private func groupRow(_ group: Conversation) -> some View {
+        let typing = viewModel.typingNames(in: group.id)
+        return GroupRow(title: viewModel.title(of: group),
+                        subtitle: typing.isEmpty ? "\(group.memberIDs.count) members" : nil,
+                        typing: !typing.isEmpty,
+                        unread: viewModel.unreadCounts[group.id] ?? 0)
+            .contextMenu {
+                Button("Delete", role: .destructive) { viewModel.deleteConversation(group) }
             }
     }
 }
 
 // MARK: - Rows
 
-private struct ConversationRow: View {
+struct NearbyPeer: Identifiable {
+    let peerID: String
+    let name: String?
+    let latency: TimeInterval?
+    var id: String { peerID }
+}
+
+/// One Mac: presence, name, its ID, then an unread badge or its latency.
+/// With no name the ID is the single line, in mono.
+private struct DeviceRow: View {
+    let title: String?
+    let shortID: String
+    let online: Bool
+    let typing: Bool
+    let unread: Int
+    let latency: TimeInterval?
+    var keyChanged = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            PresenceDot(online: online)
+            VStack(alignment: .leading, spacing: Space.hair) {
+                HStack(spacing: Space.s1) {
+                    if let title {
+                        Text(title).font(.irisHeadline)
+                    } else {
+                        Text(shortID).font(.system(size: 13, weight: .medium, design: .monospaced))
+                    }
+                    if keyChanged {
+                        Image(systemName: "exclamationmark.shield.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Palette.danger)
+                            .help("New security key. Verify before sending.")
+                            .accessibilityLabel("New security key")
+                    }
+                }
+                .lineLimit(1)
+                if typing {
+                    Text("typing…")
+                        .font(.system(size: 11))
+                        .italic()
+                        .foregroundStyle(.tint)
+                } else if title != nil {
+                    Text(shortID)
+                        .font(.irisMonoCaption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: Space.s1)
+            if unread > 0 {
+                UnreadBadge(count: unread)
+            } else if online, let latency {
+                Text("\(Int((latency * 1000).rounded())) ms")
+                    .font(.irisCaption)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.inkFaint)
+            }
+        }
+        .padding(.vertical, 3)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct GroupRow: View {
     let title: String
-    let avatar: AvatarView.Kind
-    let avatarKey: String
-    let isOnline: Bool?
-    let isVerified: Bool
-    let hasPendingKey: Bool
-    let preview: String?
-    let typing: String?
-    let date: Date?
+    let subtitle: String?
+    let typing: Bool
     let unread: Int
 
     var body: some View {
         HStack(spacing: 10) {
-            AvatarView(kind: avatar, key: avatarKey, size: 38, isOnline: isOnline)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.body.weight(unread > 0 ? .semibold : .medium))
-                        .lineLimit(1)
-                    if isVerified {
-                        Image(systemName: "checkmark.seal.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.tint)
-                            .help("Verified")
-                    }
-                    if hasPendingKey {
-                        Image(systemName: "exclamationmark.shield.fill")
-                            .font(.caption2)
-                            .foregroundStyle(.orange)
-                            .help("This Mac may have a new key. Run /verify to check.")
-                    }
-                    Spacer(minLength: 4)
-                    if let date {
-                        Text(DateLabel.short(date))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+            Image(systemName: "person.2.fill")
+                .font(.system(size: 9))
+                .foregroundStyle(.secondary)
+                .frame(width: 9)
+            VStack(alignment: .leading, spacing: Space.hair) {
+                Text(title).font(.irisHeadline).lineLimit(1)
+                if typing {
+                    Text("typing…").font(.system(size: 11)).italic().foregroundStyle(.tint)
+                } else if let subtitle {
+                    Text(subtitle).font(.irisCaption).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 4) {
-                    if let typing {
-                        Text("\(typing) typing…")
-                            .italic()
-                            .foregroundStyle(.tint)
-                    } else {
-                        Text(preview ?? "No messages yet")
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 4)
-                    if unread > 0 {
-                        Text("\(unread)")
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .frame(minWidth: 18, minHeight: 18)
-                            .background(.tint, in: Capsule())
-                            .accessibilityLabel("\(unread) unread")
-                    }
-                }
-                .font(.callout)
-                .lineLimit(1)
             }
+            Spacer(minLength: Space.s1)
+            UnreadBadge(count: unread)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
     }
 }
 
@@ -228,9 +282,12 @@ private struct RoomRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            AvatarView(kind: .room, key: room.id.uuidString, size: 38)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(room.title).font(.body.weight(.medium)).lineLimit(1)
+            Image(systemName: "timer")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 9)
+            VStack(alignment: .leading, spacing: Space.hair) {
+                Text(room.title).font(.irisHeadline).lineLimit(1)
                 Group {
                     if let endsAt = room.endsAt {
                         Text("Ends \(endsAt, style: .relative)")
@@ -238,12 +295,42 @@ private struct RoomRow: View {
                         Text("\(room.members.count) people · not saved")
                     }
                 }
-                .font(.callout)
+                .font(.irisCaption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
+    }
+}
+
+private struct NearbyRow: View {
+    let peer: NearbyPeer
+    let isOpening: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            PresenceDot(online: true)
+            VStack(alignment: .leading, spacing: Space.hair) {
+                if let name = peer.name, !name.isEmpty {
+                    Text(name).font(.irisHeadline).lineLimit(1)
+                    Text(String(peer.peerID.prefix(8))).font(.irisMonoCaption).foregroundStyle(.secondary)
+                } else {
+                    Text(String(peer.peerID.prefix(8))).font(.system(size: 13, weight: .medium, design: .monospaced))
+                }
+            }
+            Spacer(minLength: Space.s1)
+            if isOpening {
+                ProgressView().controlSize(.small)
+            } else if let latency = peer.latency {
+                Text("\(Int((latency * 1000).rounded())) ms")
+                    .font(.irisCaption)
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.inkFaint)
+            }
+        }
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
     }
 }
 
@@ -252,177 +339,44 @@ private struct RequestsRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "tray.full.fill")
-                .font(.system(size: 15, weight: .medium))
+            Image(systemName: "tray")
+                .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.secondary)
-                .frame(width: 38, height: 38)
-                .background(.quaternary, in: Circle())
-            Text("Message Requests")
+                .frame(width: 9)
+            Text("Message Requests").font(.irisHeadline)
             Spacer()
             Text("\(count)")
-                .font(.callout)
+                .font(.irisCaption)
+                .monospacedDigit()
                 .foregroundStyle(.secondary)
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
         .contentShape(Rectangle())
     }
 }
 
-// MARK: - Nearby shelf
+// MARK: - This Mac
 
-/// Every Mac reachable right now, as a row of avatars. Click one to chat;
-/// drop files on a contact to send them. An avatar ripples when that Mac
-/// sends you something.
-private struct NearbyShelf: View {
-    @Environment(IrisViewModel.self) private var viewModel
-    @Environment(MessageRouter.self) private var router
-    @Environment(\.localDeviceID) private var localDeviceID
-    @Query private var contacts: [Contact]
-
-    struct Peer: Identifiable {
-        let peerID: String
-        let key: String
-        let name: String
-        let isConnected: Bool
-        let contact: Contact?
-        var id: String { peerID }
-    }
-
-    private var peers: [Peer] {
-        let byPeer = Dictionary(contacts.map { ($0.peerID, $0) }, uniquingKeysWith: { first, _ in first })
-        let byDevice = Dictionary(contacts.map { ($0.deviceID, $0) }, uniquingKeysWith: { first, _ in first })
-        return viewModel.presence.values.map { presence in
-            let deviceID = router.session(forPeer: presence.peerID)?.deviceID
-            let contact = deviceID.flatMap { byDevice[$0] } ?? byPeer[presence.peerID]
-            return Peer(peerID: presence.peerID,
-                        key: contact?.deviceID ?? deviceID ?? presence.peerID,
-                        name: contact?.displayName ?? presence.name ?? "Unnamed Mac",
-                        isConnected: presence.state == .connected,
-                        contact: contact)
-        }
-        .sorted { ($0.isConnected ? 0 : 1, $0.name) < ($1.isConnected ? 0 : 1, $1.name) }
-    }
-
-    var body: some View {
-        Section("Nearby") {
-            let peers = self.peers
-            if peers.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .symbolEffect(.variableColor.iterative, options: .repeating)
-                    Text("Looking for Macs on this network…")
-                }
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.vertical, 6)
-            } else {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 4) {
-                        ForEach(peers) { peer in
-                            NearbyAvatar(peer: peer,
-                                         pulse: router.pulses[peer.peerID] ?? 0,
-                                         isOpening: viewModel.openingPeerID == peer.peerID) {
-                                viewModel.openChat(withPeer: peer.peerID)
-                            } onDrop: { urls in
-                                guard let contact = peer.contact, !contact.isRequest else { return false }
-                                viewModel.sendFiles(urls, whisper: false,
-                                                    in: Conversation.directID(localDeviceID, contact.deviceID))
-                                return true
-                            }
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .scrollClipDisabled()
-            }
-        }
-    }
-}
-
-private struct NearbyAvatar: View {
-    let peer: NearbyShelf.Peer
-    let pulse: Int
-    let isOpening: Bool
-    let onOpen: () -> Void
-    let onDrop: ([URL]) -> Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var rippleScale: CGFloat = 1
-    @State private var rippleOpacity = 0.0
-    @State private var isHovering = false
-    @State private var isDropTarget = false
-
-    var body: some View {
-        Button(action: onOpen) {
-            VStack(spacing: 6) {
-                ZStack {
-                    Circle()
-                        .stroke(.tint, lineWidth: 2)
-                        .frame(width: 52, height: 52)
-                        .scaleEffect(rippleScale)
-                        .opacity(rippleOpacity)
-                    Circle()
-                        .stroke(.tint, lineWidth: 2)
-                        .frame(width: 58, height: 58)
-                        .opacity(isDropTarget ? 1 : 0)
-                    AvatarView(kind: .person(name: peer.name), key: peer.key, size: 52,
-                               isOnline: peer.isConnected)
-                        .opacity(isOpening ? 0.5 : 1)
-                        .scaleEffect(isHovering || isDropTarget ? 1.06 : 1)
-                    if isOpening { ProgressView().controlSize(.small) }
-                }
-                .frame(width: 60, height: 60)
-                Text(peer.name.split(separator: " ").first.map(String.init) ?? peer.name)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .frame(width: 64)
-                    .foregroundStyle(peer.isConnected ? .primary : .secondary)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .animation(.spring(duration: 0.25), value: isHovering)
-        .animation(.spring(duration: 0.25), value: isDropTarget)
-        .onHover { isHovering = $0 }
-        .dropDestination(for: URL.self) { urls, _ in onDrop(urls) } isTargeted: { isDropTarget = $0 }
-        .help(peer.contact.map { "\($0.displayName) — click to chat, or drop files to send" }
-              ?? "\(peer.name) — click to start a chat")
-        .accessibilityLabel("\(peer.name), \(peer.isConnected ? "connected" : "nearby")")
-        .onChange(of: pulse) { _, _ in
-            guard !reduceMotion else { return }
-            rippleScale = 1
-            rippleOpacity = 0.9
-            withAnimation(.easeOut(duration: 0.9)) {
-                rippleScale = 1.4
-                rippleOpacity = 0
-            }
-        }
-    }
-}
-
-// MARK: - Footer
-
+/// "This Mac" and its ID. Click to copy the ID.
 private struct ThisMacFooter: View {
     @Environment(IrisViewModel.self) private var viewModel
     @State private var copied = false
 
     var body: some View {
-        HStack(spacing: 10) {
-            AvatarView(kind: .person(name: viewModel.localName), key: viewModel.localDeviceID, size: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(viewModel.localName).font(.callout.weight(.medium)).lineLimit(1)
-                Text(copied ? "Copied" : "ID \(viewModel.yourID)")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .contentTransition(.opacity)
-            }
-            Spacer()
+        VStack(alignment: .leading, spacing: Space.hair) {
+            Text(copied ? "Copied" : "This Mac · \(viewModel.localName)")
+                .font(.irisCaption)
+                .foregroundStyle(Palette.inkFaint)
+                .lineLimit(1)
+                .contentTransition(.opacity)
+            Text(viewModel.yourID)
+                .font(.irisMonoCaption)
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Space.s3)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.hairline).frame(height: 1) }
         .contentShape(Rectangle())
         .onTapGesture {
             NSPasteboard.general.clearContents()
@@ -433,6 +387,6 @@ private struct ThisMacFooter: View {
                 withAnimation { copied = false }
             }
         }
-        .help("This Mac. Click to copy your ID.")
+        .help("Your ID. Click to copy it.")
     }
 }

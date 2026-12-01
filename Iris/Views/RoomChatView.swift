@@ -7,6 +7,7 @@ struct RoomChatView: View {
 
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(\.localDeviceID) private var localDeviceID
+    @Environment(\.messageTextScale) private var textScale
     @State private var draft = ""
 
     private var room: Room? { viewModel.rooms.rooms[roomID] }
@@ -15,8 +16,14 @@ struct RoomChatView: View {
         if let room {
             content(room)
         } else {
-            ContentUnavailableView("This room has ended", systemImage: "timer",
-                                   description: Text("Its messages are gone from this Mac."))
+            VStack(spacing: Space.s2) {
+                Text("This room has ended").serif(.titleSerif)
+                Text("Its messages are gone from this Mac.")
+                    .font(.irisCallout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .surfaceBackground()
         }
     }
 
@@ -26,32 +33,33 @@ struct RoomChatView: View {
         })
         return ScrollView {
             LazyVStack(spacing: 0) {
-                VStack(spacing: 10) {
-                    AvatarView(kind: .room, key: room.id.uuidString, size: 64)
-                    Text(room.title).font(.title2.weight(.semibold))
+                VStack(spacing: Space.s2) {
+                    NoticeCapsule(systemImage: "eye.slash",
+                                  text: "This room isn't saved. Others can still take screenshots.")
+                        .padding(.bottom, Space.s4)
+                    Text(room.title).serif(.titleSerif)
                     Text(room.members.map(\.name).joined(separator: ", "))
-                        .font(.callout)
+                        .font(.irisCallout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
-                    Label("Not saved. Others can still take screenshots.", systemImage: "eye.slash")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
                 }
-                .padding(.vertical, 24)
+                .padding(.top, Space.s3)
+                .padding(.bottom, Space.s4)
                 .frame(maxWidth: .infinity)
 
                 ForEach(Array(room.messages.enumerated()), id: \.element.id) { index, message in
                     bubble(message, room: room, startsRun: rows[index].startsRun, endsRun: rows[index].endsRun)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Space.s4)
+            .padding(.bottom, Space.s3)
         }
         .defaultScrollAnchor(.bottom)
         .softScrollEdges()
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerBar(draft: $draft, placeholder: "Message the room", onSend: send) { EmptyView() }
+            ComposerBar(draft: $draft, placeholder: "Message \(room.title)", onSend: send)
         }
+        .surfaceBackground()
         .navigationTitle(room.title)
         .navigationSubtitle("\(room.members.count) people · ephemeral")
         .toolbar {
@@ -75,6 +83,7 @@ struct RoomChatView: View {
                 let remaining = max(0, endsAt.timeIntervalSince(context.date))
                 Label(Duration.seconds(remaining).formatted(.time(pattern: remaining >= 3600 ? .hourMinute : .minuteSecond)),
                       systemImage: "timer")
+                    .font(.irisCallout)
                     .monospacedDigit()
                     .help("Ends at \(endsAt.formatted(date: .omitted, time: .shortened))")
             }
@@ -82,42 +91,47 @@ struct RoomChatView: View {
         } else {
             let creator = room.member(room.creatorID)?.name ?? "the creator"
             Text(room.creatorID == localDeviceID ? "Until you end it" : "Until \(creator) leaves")
-                .font(.callout)
+                .font(.irisCallout)
                 .foregroundStyle(.secondary)
         }
     }
 
     private func bubble(_ message: RoomMessage, room: Room, startsRun: Bool, endsRun: Bool) -> some View {
         let mine = message.senderID == localDeviceID
-        return HStack(alignment: .bottom) {
-            if mine { Spacer(minLength: 80) }
-            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+        return HStack(alignment: .bottom, spacing: 0) {
+            if mine { Spacer(minLength: 0) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: Space.s1) {
                 if !mine && startsRun {
                     Text(room.member(message.senderID)?.name ?? "Someone")
-                        .font(.caption.weight(.medium))
+                        .font(.irisCaption)
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, Space.s3)
                 }
                 Text(message.text)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .bubble(fromMe: mine)
+                    .font(.irisBody(scale: textScale))
+                    .lineSpacing(3 * textScale)
+                    .padding(.horizontal, Space.s3)
+                    .padding(.vertical, Space.s2)
+                    .bubble(fromMe: mine, position: BubblePosition(startsRun: startsRun, endsRun: endsRun))
                     .textSelection(.enabled)
                 if message.notDelivered {
                     Label("Not delivered to everyone", systemImage: "exclamationmark.circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 6)
+                        .font(.irisCaption)
+                        .foregroundStyle(Palette.danger)
+                        .padding(.horizontal, Space.s1)
                 } else if endsRun {
-                    Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
+                    Text(DateLabel.time(message.timestamp))
+                        .font(.irisCaption)
+                        .foregroundStyle(Palette.inkFaint)
+                        .padding(.horizontal, Space.s1)
                 }
             }
-            if !mine { Spacer(minLength: 80) }
+            .containerRelativeFrame(.horizontal, alignment: mine ? .trailing : .leading) { width, _ in
+                min(width * 0.72, 440)
+            }
+            if !mine { Spacer(minLength: 0) }
         }
-        .padding(.top, startsRun ? 10 : 2)
+        .padding(.top, startsRun ? Space.s4 : Space.hair)
     }
 
     private func send() {
@@ -178,7 +192,7 @@ struct RoomComposerView: View {
                         && !$0.caps.contains(Capability.rooms.rawValue) }) { contact in
                         Label("\(contact.displayName) needs to update Iris to join", systemImage: "arrow.down.circle")
                             .font(.caption)
-                            .foregroundStyle(.orange)
+                            .foregroundStyle(Palette.warning)
                     }
                 }
             }

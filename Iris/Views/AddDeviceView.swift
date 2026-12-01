@@ -14,13 +14,13 @@ struct AddDeviceView: View {
     private var hostIsValid: Bool { !host.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        SheetScaffold(title: "Connect by IP Address",
-                      subtitle: "For networks that hide Macs from each other. Then compare safety codes to be sure it's the right Mac.",
+        SheetScaffold(title: "Add Device",
+                      subtitle: "Type the IP address of a Mac running Iris, for networks that hide Macs from each other. Then compare safety codes to be sure it's the right Mac.",
                       width: 400) {
             Form {
-                TextField("Address", text: $host, prompt: Text("192.168.1.42"))
-                    .font(.body.monospaced())
-                TextField("Name", text: $alias, prompt: Text("Optional"))
+                TextField("IP Address", text: $host, prompt: Text("192.168.1.42"))
+                    .font(.irisMonoBody)
+                TextField("Name", text: $alias, prompt: Text("Lena's MacBook (optional)"))
             }
             .formStyle(.grouped)
             .frame(height: 130)
@@ -29,7 +29,7 @@ struct AddDeviceView: View {
             if connecting { ProgressView().controlSize(.small) }
             Button("Cancel", role: .cancel) { dismiss() }
                 .keyboardShortcut(.cancelAction)
-            Button("Connect") { connect() }
+            Button("Add Device") { connect() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
                 .disabled(!hostIsValid || connecting)

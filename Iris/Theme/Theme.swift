@@ -1,244 +1,279 @@
 import SwiftUI
 import AppKit
 
-// Iris's design system: system materials, one accent colour, Liquid
-// Glass for the controls that float over content (macOS 26) and a
-// translucent fallback on macOS 14–15. Content itself (messages, lists) is
-// never glass, as Apple's guidance asks.
+// The Iris design system in SwiftUI: quiet glass with one thread of
+// spectrum. Glass is the frame (sidebar, toolbar groups, composer,
+// notices); the conversation is solid `surface`. Values come from the
+// design system's tokens; where it says "native", the system's own colour
+// or material is used instead.
+//
+// Every colour has four values: Light, Dark, and an Increased contrast
+// version of each (System Settings › Accessibility › Increase contrast).
 
-// MARK: - Accent
+// MARK: - Colour tokens
 
-/// The app accent: the Mac's own accent colour by default, or one of the
-/// system colours.
-enum AccentTheme: String, CaseIterable, Identifiable {
-    case system, blue, purple, pink, red, orange, green, graphite
+/// sRGB components, so the dynamic providers below capture only Sendable values.
+private struct RGBA: Sendable {
+    let r, g, b, a: Double
 
-    var id: String { rawValue }
+    init(_ hex: UInt32, alpha: Double = 1) {
+        r = Double((hex >> 16) & 0xff) / 255
+        g = Double((hex >> 8) & 0xff) / 255
+        b = Double(hex & 0xff) / 255
+        a = alpha
+    }
 
-    var label: String {
+    var nsColor: NSColor { NSColor(srgbRed: r, green: g, blue: b, alpha: a) }
+}
+
+private func token(_ name: String, light: RGBA, dark: RGBA, lightHC: RGBA? = nil, darkHC: RGBA? = nil) -> Color {
+    let lightHC = lightHC ?? light
+    let darkHC = darkHC ?? dark
+    return Color(nsColor: NSColor(name: NSColor.Name("Iris." + name)) { appearance in
+        let match = appearance.bestMatch(from: [.aqua, .darkAqua,
+                                                .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+        if match == .darkAqua { return dark.nsColor }
+        if match == .accessibilityHighContrastAqua { return lightHC.nsColor }
+        if match == .accessibilityHighContrastDarkAqua { return darkHC.nsColor }
+        return light.nsColor
+    })
+}
+
+/// The design system's colour tokens. Text colours defer to the system
+/// (`.primary` is ink, `.secondary` is ink-muted); `accent` is the
+/// AccentColor asset, so it follows the person's own accent when they
+/// pick one in System Settings. Never hard-code a colour in a view.
+enum Palette {
+    /// The content layer: the conversation fills the window with it.
+    static let surface = token("surface", light: RGBA(0xffffff), dark: RGBA(0x15161b),
+                               lightHC: RGBA(0xffffff), darkHC: RGBA(0x0e0f12))
+    /// Inset wells on surface: attachment cards, emoji tiles, request cards.
+    static let surfaceSunken = token("surfaceSunken", light: RGBA(0xf4f5f8), dark: RGBA(0x1b1c22),
+                                     lightHC: RGBA(0xf1f2f5), darkHC: RGBA(0x16171b))
+    /// Messages from others: solid, so long text stays calm.
+    static let bubbleReceived = token("bubbleReceived", light: RGBA(0xeef0f4), dark: RGBA(0x25272e),
+                                      lightHC: RGBA(0xeceef2), darkHC: RGBA(0x22242a))
+    /// Your messages, under the prism rim. Dark keeps a deeper violet than
+    /// the accent so white text holds 6.3:1.
+    static let bubbleSent = token("bubbleSent", light: RGBA(0x5a3fd6), dark: RGBA(0x5b45dc),
+                                  lightHC: RGBA(0x3a20ad), darkHC: RGBA(0x4a33cc))
+    static let onBubbleSent = Color.white
+    /// Invisible normally; a 3:1 edge on every bubble with Increase contrast.
+    static let bubbleBorder = token("bubbleBorder", light: RGBA(0, alpha: 0), dark: RGBA(0, alpha: 0),
+                                    lightHC: RGBA(0x6b7080), darkHC: RGBA(0x9a9eab))
+    /// Timestamps, latency, section labels. Only on surface, sunken wells and glass.
+    static let inkFaint = token("inkFaint", light: RGBA(0x6a6f7e), dark: RGBA(0x8f93a0),
+                                lightHC: RGBA(0x3d414b), darkHC: RGBA(0xc6c9d2))
+    /// Text and glyphs on accent fills. Near-black in dark, where the accent is light.
+    static let onAccent = token("onAccent", light: RGBA(0xffffff), dark: RGBA(0x16112e),
+                                lightHC: RGBA(0xffffff), darkHC: RGBA(0x0e0a24))
+    /// The selected row and pressed toggles (lists use the system selection).
+    static let selection = token("selection", light: RGBA(0xebe7fd), dark: RGBA(0x2a2445),
+                                 lightHC: RGBA(0xe4defc), darkHC: RGBA(0x2e2760))
+    /// Hover fills and dividers.
+    static let hairline = token("hairline", light: RGBA(0x11131a, alpha: 0.08), dark: RGBA(0xffffff, alpha: 0.08),
+                                lightHC: RGBA(0, alpha: 0.45), darkHC: RGBA(0xffffff, alpha: 0.4))
+    /// The rim of glass shapes on macOS 14–15, where glass is a material.
+    static let glassStroke = token("glassStroke", light: RGBA(0xffffff, alpha: 0.72), dark: RGBA(0xffffff, alpha: 0.10),
+                                   lightHC: RGBA(0x6b7080), darkHC: RGBA(0x9a9eab))
+
+    // Status: always with a word, a shape or a bar count, never colour alone.
+    static let success = token("success", light: RGBA(0x1e7f52), dark: RGBA(0x4cc98a),
+                               lightHC: RGBA(0x0b5c37), darkHC: RGBA(0x7ae6ad))
+    static let warning = token("warning", light: RGBA(0x94650a), dark: RGBA(0xf2c14e),
+                               lightHC: RGBA(0x6b4700), darkHC: RGBA(0xffd770))
+    static let danger = token("danger", light: RGBA(0xc2361f), dark: RGBA(0xff7a64),
+                              lightHC: RGBA(0x9e2311), darkHC: RGBA(0xffa596))
+    /// The hollow ring of an offline Mac.
+    static let offline = token("offline", light: RGBA(0x7e8392), dark: RGBA(0x6c7080),
+                               lightHC: RGBA(0x5a5f6e), darkHC: RGBA(0xa3a7b3))
+
+    // The spectrum. Decorative only, never text, always in this order. It
+    // appears in four places: the rim of your bubbles, the Whisper
+    // composer, the file-transfer fill, and the mark.
+    static let prismRose = token("prismRose", light: RGBA(0xf07a93), dark: RGBA(0xff8fa6))
+    static let prismAmber = token("prismAmber", light: RGBA(0xf2a93b), dark: RGBA(0xffbf5e))
+    static let prismLime = token("prismLime", light: RGBA(0x8cc45a), dark: RGBA(0xa7dd74))
+    static let prismAqua = token("prismAqua", light: RGBA(0x3fbfc4), dark: RGBA(0x62d6da))
+    static let prismSky = token("prismSky", light: RGBA(0x6f9cf2), dark: RGBA(0x8eb2ff))
+    static let prismViolet = token("prismViolet", light: RGBA(0x9a7cf0), dark: RGBA(0xb39bff))
+
+    static let prism = [prismRose, prismAmber, prismLime, prismAqua, prismSky, prismViolet]
+
+    /// `prism-rim-opacity`.
+    static let prismRimOpacity = 0.85
+    /// `disabled-opacity`.
+    static let disabledOpacity = 0.4
+}
+
+// MARK: - Space and shape
+
+/// 4 pt base.
+enum Space {
+    /// Between grouped bubbles; title-to-ID in a row.
+    static let hair: CGFloat = 2
+    static let s1: CGFloat = 4
+    static let s2: CGFloat = 8
+    static let s3: CGFloat = 12
+    static let s4: CGFloat = 16
+    static let s5: CGFloat = 20
+    static let s6: CGFloat = 24
+    static let s8: CGFloat = 32
+}
+
+/// Corners are concentric.
+enum Radius {
+    static let xs: CGFloat = 4
+    /// Rows, menu items.
+    static let sm: CGFloat = 7
+    /// Buttons, fields, attachment cards.
+    static let md: CGFloat = 10
+    /// Popovers and sheets.
+    static let lg: CGFloat = 14
+    /// Message bubbles.
+    static let bubble: CGFloat = 18
+    static let xl: CGFloat = 20
+}
+
+// MARK: - Type
+
+/// Cormorant Garamond is the Greek voice: the wordmark, onboarding and
+/// Settings headers, empty states and sheet titles. Never in the running
+/// chat UI, never below 22 pt. Everything else is SF Pro and SF Mono.
+enum SerifStyle {
+    /// 64 pt, Medium: the name.
+    case wordmark
+    /// 34 pt, Medium: one header per view.
+    case display
+    /// 22 pt, SemiBold: empty states and sheet titles.
+    case titleSerif
+
+    var size: CGFloat {
         switch self {
-        case .system: return "System"
-        case .graphite: return "Graphite"
-        default: return rawValue.capitalized
+        case .wordmark: return 64
+        case .display: return 34
+        case .titleSerif: return 22
         }
     }
 
-    var color: Color {
-        switch self {
-        case .system:   return .accentColor
-        case .blue:     return .blue
-        case .purple:   return .purple
-        case .pink:     return .pink
-        case .red:      return .red
-        case .orange:   return .orange
-        case .green:    return .green
-        case .graphite: return .gray
-        }
-    }
-
-    /// The bubble themes of Iris 2.0's first builds, mapped across.
-    init(legacy raw: String) {
-        switch raw {
-        case "classic": self = .blue
-        case "violet": self = .purple
-        case "sunset": self = .orange
-        case "forest": self = .green
-        case "rose": self = .pink
-        case "graphite": self = .graphite
-        default: self = .system
+    /// PostScript names of the bundled faces (Resources/Fonts). With Bold
+    /// Text on, each steps up one weight.
+    func fontName(bold: Bool) -> String {
+        switch (self, bold) {
+        case (.titleSerif, false), (.wordmark, true), (.display, true): return "CormorantGaramond-SemiBold"
+        case (.titleSerif, true): return "CormorantGaramond-Bold"
+        default: return "CormorantGaramond-Medium"
         }
     }
 }
 
-// MARK: - Wallpaper
+private struct SerifModifier: ViewModifier {
+    let style: SerifStyle
+    @Environment(\.legibilityWeight) private var legibilityWeight
 
-/// An optional backdrop behind the conversation. Off by default.
-enum ChatBackgroundStyle: String, CaseIterable, Identifiable {
-    case plain, aurora, dusk, lagoon, midnight, custom
-
-    var id: String { rawValue }
-
-    var label: String {
-        switch self {
-        case .plain:    return "None"
-        case .aurora:   return "Aurora"
-        case .dusk:     return "Dusk"
-        case .lagoon:   return "Lagoon"
-        case .midnight: return "Midnight"
-        case .custom:   return "Photo"
-        }
-    }
-
-    /// Gradient stops for the presets; nil for plain/custom.
-    var gradientColors: [Color]? {
-        switch self {
-        case .plain, .custom:
-            return nil
-        case .aurora:
-            return [Color(red: 0.05, green: 0.32, blue: 0.42), Color(red: 0.26, green: 0.16, blue: 0.55),
-                    Color(red: 0.10, green: 0.52, blue: 0.46), Color(red: 0.06, green: 0.10, blue: 0.32)]
-        case .dusk:
-            return [Color(red: 0.14, green: 0.10, blue: 0.32), Color(red: 0.82, green: 0.40, blue: 0.26),
-                    Color(red: 0.58, green: 0.20, blue: 0.44), Color(red: 0.10, green: 0.08, blue: 0.24)]
-        case .lagoon:
-            return [Color(red: 0.72, green: 0.90, blue: 0.94), Color(red: 0.50, green: 0.78, blue: 0.90),
-                    Color(red: 0.62, green: 0.88, blue: 0.78), Color(red: 0.82, green: 0.94, blue: 0.90)]
-        case .midnight:
-            return [Color(red: 0.05, green: 0.06, blue: 0.13), Color(red: 0.10, green: 0.13, blue: 0.27),
-                    Color(red: 0.02, green: 0.03, blue: 0.08), Color(red: 0.08, green: 0.09, blue: 0.20)]
-        }
+    func body(content: Content) -> some View {
+        content.font(.custom(style.fontName(bold: legibilityWeight == .bold), fixedSize: style.size))
     }
 }
 
-// MARK: - Appearance override
+extension View {
+    func serif(_ style: SerifStyle) -> some View { modifier(SerifModifier(style: style)) }
+}
 
-enum AppAppearance: String, CaseIterable, Identifiable {
-    case system, light, dark
+extension Font {
+    /// Chat title.
+    static let irisTitle = Font.system(size: 15, weight: .semibold)
+    /// Device names in rows, file names.
+    static let irisHeadline = Font.system(size: 13, weight: .semibold)
+    /// The composer field, notices, settings rows and dialogs.
+    static let irisCallout = Font.system(size: 13)
+    /// Button labels.
+    static let irisLabel = Font.system(size: 12, weight: .medium)
+    /// Timestamps, status, latency, section labels, badges.
+    static let irisCaption = Font.system(size: 11, weight: .medium)
+    /// Device IDs and addresses.
+    static let irisMonoCaption = Font.system(size: 11, design: .monospaced)
+    /// Addresses and IDs being typed in.
+    static let irisMonoBody = Font.system(size: 13, design: .monospaced)
+    /// Slash commands in the palette.
+    static let irisMono = Font.system(.body, design: .monospaced)
 
-    var id: String { rawValue }
-    var label: String { rawValue.capitalized }
+    /// Message text, scaled by Text Size. A touch larger than the 13 pt
+    /// macOS default because the thread is for reading.
+    static func irisBody(scale: Double) -> Font { .system(size: 14 * scale) }
+}
 
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .light:  return .light
-        case .dark:   return .dark
-        }
+// MARK: - Text Size
+
+private struct MessageTextScaleKey: EnvironmentKey {
+    static let defaultValue = 1.0
+}
+
+extension EnvironmentValues {
+    /// Settings › Messages › Text Size, 0.85…2. Scales message text and the
+    /// composer field; chrome stays at system sizes.
+    var messageTextScale: Double {
+        get { self[MessageTextScaleKey.self] }
+        set { self[MessageTextScaleKey.self] = newValue }
     }
 }
 
-// MARK: - Theme manager
-
-/// User appearance choices, persisted to UserDefaults.
+/// The person's display choices. macOS has no Dynamic Type, so message
+/// text size is Iris's own setting; light/dark, contrast and transparency
+/// follow the system and have no in-app switch.
 @MainActor
 @Observable
 final class ThemeManager {
+    static let textScaleRange = 0.85...2.0
+    private static let textScaleKey = "messages.textScale"
+    private static let steps: [Double] = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0]
 
-    private enum Keys {
-        static let accent      = "theme.accent"
-        static let legacyBubble = "theme.bubble"
-        static let background  = "theme.background"
-        static let appearance  = "theme.appearance"
-        static let dim         = "theme.backgroundDim"
-        static let customImage = "theme.customBackgroundFile"
-    }
-
-    private let defaults = UserDefaults.standard
-
-    var accent: AccentTheme {
-        didSet { defaults.set(accent.rawValue, forKey: Keys.accent) }
-    }
-    var background: ChatBackgroundStyle {
-        didSet { defaults.set(background.rawValue, forKey: Keys.background) }
-    }
-    var appearance: AppAppearance {
-        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
-    }
-    /// 0…0.6 dark scrim over a wallpaper, for legibility.
-    var backgroundDim: Double {
-        didSet { defaults.set(backgroundDim, forKey: Keys.dim) }
-    }
-    /// File name of the user's wallpaper photo inside the container.
-    private(set) var customBackgroundFile: String? {
-        didSet { defaults.set(customBackgroundFile, forKey: Keys.customImage) }
+    var textScale: Double {
+        didSet { UserDefaults.standard.set(textScale, forKey: Self.textScaleKey) }
     }
 
     init() {
-        if let raw = defaults.string(forKey: Keys.accent), let saved = AccentTheme(rawValue: raw) {
-            accent = saved
-        } else {
-            accent = AccentTheme(legacy: defaults.string(forKey: Keys.legacyBubble) ?? "")
-        }
-        background = ChatBackgroundStyle(rawValue: defaults.string(forKey: Keys.background) ?? "") ?? .plain
-        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
-        backgroundDim = defaults.object(forKey: Keys.dim) == nil ? 0.15 : defaults.double(forKey: Keys.dim)
-        customBackgroundFile = defaults.string(forKey: Keys.customImage)
+        let saved = UserDefaults.standard.double(forKey: Self.textScaleKey)
+        textScale = saved == 0 ? 1 : min(max(saved, Self.textScaleRange.lowerBound), Self.textScaleRange.upperBound)
     }
 
-    var accentColor: Color { accent.color }
-    var hasWallpaper: Bool { background != .plain }
+    var canGrow: Bool { textScale < Self.textScaleRange.upperBound - 0.001 }
+    var canShrink: Bool { textScale > Self.textScaleRange.lowerBound + 0.001 }
 
-    var customBackgroundURL: URL? {
-        customBackgroundFile.map { backgroundsDirectory.appendingPathComponent($0) }
-    }
-
-    private var backgroundsDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = base.appendingPathComponent("Iris/Backgrounds", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }
-
-    /// Copies the picked image into the container (the picker's
-    /// security-scoped URL wouldn't be readable on the next launch).
-    func setCustomBackground(from url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else { return }
-        let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
-        let name = "background-\(UUID().uuidString.prefix(8)).\(ext)"
-        let destination = backgroundsDirectory.appendingPathComponent(name)
-        guard (try? data.write(to: destination, options: .atomic)) != nil else { return }
-        if let old = customBackgroundFile {
-            try? FileManager.default.removeItem(at: backgroundsDirectory.appendingPathComponent(old))
-        }
-        customBackgroundFile = name
-        background = .custom
-    }
-}
-
-// MARK: - Metrics
-
-enum Metrics {
-    /// Chat bubbles.
-    static let bubbleRadius: CGFloat = 18
-    /// Floating controls (composer, buttons): 36 pt tall, fully rounded.
-    static let controlHeight: CGFloat = 36
-    /// Panels such as the command palette.
-    static let panelRadius: CGFloat = 24
-    /// Cards inside sheets.
-    static let cardRadius: CGFloat = 14
-}
-
-extension Color {
-    /// Received-bubble grey, as in Messages.
-    static let receivedBubble = Color(nsColor: NSColor(name: "IrisReceivedBubble") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.23, green: 0.23, blue: 0.24, alpha: 1)
-            : NSColor(srgbRed: 0.91, green: 0.91, blue: 0.92, alpha: 1)
-    })
+    func bigger() { textScale = Self.steps.first { $0 > textScale + 0.001 } ?? Self.textScaleRange.upperBound }
+    func smaller() { textScale = Self.steps.last { $0 < textScale - 0.001 } ?? Self.textScaleRange.lowerBound }
+    func resetTextSize() { textScale = 1 }
 }
 
 // MARK: - Liquid Glass
 
-extension View {
-    /// A Liquid Glass surface for controls that float above content. On
-    /// macOS 26 this is the system's `glassEffect`; macOS 14–15 get a
-    /// translucent material with a hairline edge; Reduce Transparency gets
-    /// an opaque fill.
-    func glassSurface(in shape: some Shape, interactive: Bool = false, tint: Color? = nil) -> some View {
-        modifier(GlassSurface(shape: shape, interactive: interactive, tint: tint))
-    }
+/// How dense the glass is. `regular` sits over the window; `strong`
+/// floats over moving content (the composer over the thread, notices).
+enum GlassWeight {
+    case regular, strong
+}
 
-    /// A circular glass button face (36 pt).
-    func glassCircle(tint: Color? = nil) -> some View {
-        frame(width: Metrics.controlHeight, height: Metrics.controlHeight)
-            .contentShape(Circle())
-            .glassSurface(in: Circle(), interactive: true, tint: tint)
+extension View {
+    /// The one glass material every piece of chrome is cut from. On macOS
+    /// 26 it is the system's `glassEffect`; on macOS 14–15 a material with
+    /// a rim; Reduce Transparency makes it opaque. Never put message text
+    /// on it, never tint it, never stack it.
+    func glassSurface(in shape: some Shape, weight: GlassWeight = .regular, interactive: Bool = false) -> some View {
+        modifier(GlassSurface(shape: shape, weight: weight, interactive: interactive))
     }
 }
 
 private struct GlassSurface<S: Shape>: ViewModifier {
     let shape: S
+    let weight: GlassWeight
     let interactive: Bool
-    let tint: Color?
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2) // glassEffect needs the macOS 26 SDK (Xcode 26+)
         if #available(macOS 26.0, *) {
-            content.glassEffect(glass, in: shape)
+            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
         } else {
             fallback(content)
         }
@@ -247,36 +282,25 @@ private struct GlassSurface<S: Shape>: ViewModifier {
 #endif
     }
 
-#if compiler(>=6.2)
-    @available(macOS 26.0, *)
-    private var glass: Glass {
-        var glass = Glass.regular
-        if let tint { glass = glass.tint(tint) }
-        if interactive { glass = glass.interactive() }
-        return glass
-    }
-#endif
-
     @ViewBuilder
     private func fallback(_ content: Content) -> some View {
-        if let tint {
-            content.background(tint, in: shape)
-        } else if reduceTransparency {
+        if reduceTransparency {
             content
-                .background(Color(nsColor: .windowBackgroundColor), in: shape)
-                .overlay { shape.stroke(.separator, lineWidth: 1) }
+                .background(Palette.surfaceSunken, in: shape)
+                .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
         } else {
             content
-                .background(.regularMaterial, in: shape)
-                .overlay { shape.stroke(.white.opacity(0.18), lineWidth: 1) }
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+                .background(weight == .strong ? .thickMaterial : .regularMaterial, in: shape)
+                .overlay { shape.stroke(Palette.glassStroke, lineWidth: 1) }
+                .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                .shadow(color: .black.opacity(0.08), radius: 12, y: 8)
         }
     }
 }
 
 /// Groups glass shapes so they blend and morph into each other on macOS 26.
 struct GlassGroup<Content: View>: View {
-    var spacing: CGFloat = 10
+    var spacing: CGFloat = 8
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -293,7 +317,8 @@ struct GlassGroup<Content: View>: View {
 }
 
 extension View {
-    /// Content fades softly under floating bars on macOS 26.
+    /// The thread fades out under the toolbar and composer on macOS 26
+    /// (the scroll edge effect) instead of meeting a solid bar.
     @ViewBuilder
     func softScrollEdges() -> some View {
 #if compiler(>=6.2)
@@ -306,73 +331,66 @@ extension View {
         self
 #endif
     }
-}
 
-// MARK: - Wallpaper view
-
-/// The optional conversation wallpaper with its dimming scrim.
-struct ChatBackgroundView: View {
-    @Environment(ThemeManager.self) private var theme
-    @State private var customImage: NSImage?
-
-    var body: some View {
-        ZStack {
-            base
-            if theme.hasWallpaper {
-                Color.black.opacity(theme.backgroundDim)
-            }
-        }
-        .task(id: "\(theme.background.rawValue)|\(theme.customBackgroundFile ?? "")") {
-            guard theme.background == .custom, let url = theme.customBackgroundURL else {
-                customImage = nil
-                return
-            }
-            customImage = NSImage(contentsOf: url)
-        }
-    }
-
+    /// The conversation's `surface` continues under the floating sidebar.
     @ViewBuilder
-    private var base: some View {
-        switch theme.background {
-        case .plain:
-            Color(nsColor: .textBackgroundColor)
-        case .custom:
-            if let customImage {
-                GeometryReader { proxy in
-                    Image(nsImage: customImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped()
-                }
-            } else {
-                Color(nsColor: .textBackgroundColor)
-            }
-        default:
-            PresetGradient(colors: theme.background.gradientColors ?? [])
-        }
-    }
-}
-
-/// A preset wallpaper: a MeshGradient on macOS 15+, linear on macOS 14.
-struct PresetGradient: View {
-    let colors: [Color]
-
-    var body: some View {
-        if #available(macOS 15.0, *) {
-            MeshGradient(width: 3, height: 3,
-                         points: [[0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
-                                  [0.0, 0.5], [0.55, 0.45], [1.0, 0.5],
-                                  [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]],
-                         colors: (0..<9).map { colors[$0 % colors.count] })
+    func surfaceBackground() -> some View {
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            background { Palette.surface.backgroundExtensionEffect().ignoresSafeArea() }
         } else {
-            LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            background { Palette.surface.ignoresSafeArea() }
+        }
+#else
+        background { Palette.surface.ignoresSafeArea() }
+#endif
+    }
+
+    /// A secondary button: glass on macOS 26, bordered before.
+    @ViewBuilder
+    func glassButtonStyle() -> some View {
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            buttonStyle(.glass)
+        } else {
+            buttonStyle(.bordered)
+        }
+#else
+        buttonStyle(.bordered)
+#endif
+    }
+
+    /// A tertiary, inline action in the accent colour.
+    func plainAccentButtonStyle() -> some View {
+        buttonStyle(.borderless).foregroundStyle(.tint)
+    }
+}
+
+// MARK: - Prism
+
+extension View {
+    /// The iridescent rim: a 1 pt spectrum edge just inside the shape.
+    func prismRim<S: Shape>(_ shape: S, opacity: Double = Palette.prismRimOpacity) -> some View {
+        overlay {
+            // A 2 pt stroke centred on the edge, clipped to the inner half.
+            shape
+                .stroke(LinearGradient(colors: Palette.prism,
+                                       startPoint: UnitPoint(x: 0.08, y: 0.15),
+                                       endPoint: UnitPoint(x: 0.92, y: 0.85)),
+                        lineWidth: 2)
+                .clipShape(shape)
+                .opacity(opacity)
+                .allowsHitTesting(false)
         }
     }
 }
 
-// MARK: - Monospace (IDs and slash commands)
+// MARK: - Motion
 
-extension Font {
-    static let irisMono = Font.system(.body, design: .monospaced)
+enum Motion {
+    /// Hover and press colour changes.
+    static let quick = Animation.easeOut(duration: 0.12)
+    /// A new bubble, selection, the Whisper reveal.
+    static let standard = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.18)
+    static let reveal = Animation.easeInOut(duration: 0.24)
 }

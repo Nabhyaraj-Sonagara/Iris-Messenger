@@ -16,8 +16,13 @@ struct RequestsView: View {
                       width: 460) {
             Group {
                 if visibleRequests.isEmpty {
-                    ContentUnavailableView("No Requests", systemImage: "tray",
-                                           description: Text("Messages from new Macs appear here."))
+                    VStack(spacing: Space.s2) {
+                        Text("No requests").serif(.titleSerif)
+                        Text("Messages from new Macs appear here.")
+                            .font(.irisCallout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     ScrollView {
                         VStack(spacing: 10) {
@@ -50,25 +55,29 @@ struct RequestsView: View {
         let all = firstMessages(of: request)
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                AvatarView(kind: .person(name: request.displayName), key: request.deviceID, size: 34,
-                           isOnline: viewModel.isOnline(deviceID: request.deviceID))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(request.displayName).font(.body.weight(.semibold))
-                    Text(request.introducedBy != nil ? "Met in a group" : "\(all.count) message\(all.count == 1 ? "" : "s")")
-                        .font(.caption)
+                PresenceDot(online: viewModel.isOnline(deviceID: request.deviceID))
+                VStack(alignment: .leading, spacing: Space.hair) {
+                    Text(request.displayName).font(.irisHeadline)
+                    Text(String(request.peerID.prefix(8)))
+                        .font(.irisMonoCaption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
+                Text(request.introducedBy != nil ? "Met in a group" : "\(all.count) message\(all.count == 1 ? "" : "s")")
+                    .font(.irisCaption)
+                    .foregroundStyle(Palette.inkFaint)
             }
             if let first = all.first {
                 Text(first.text)
+                    .font(.irisBody(scale: 1))
                     .lineLimit(3)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, Space.s3)
+                    .padding(.vertical, Space.s2)
                     .bubble(fromMe: false)
             }
             HStack {
-                Button("Verify…") { viewModel.verify(deviceID: request.deviceID) }
+                Button("Encryption Details…") { viewModel.verify(deviceID: request.deviceID) }
+                    .plainAccentButtonStyle()
                 Spacer()
                 Button("Decline", role: .destructive) { viewModel.decline(request) }
                 Button("Accept") {
@@ -78,7 +87,8 @@ struct RequestsView: View {
                 .buttonStyle(.borderedProminent)
             }
         }
-        .padding(14)
-        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
+        .padding(Space.s3)
+        .background(Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Radius.md, style: .continuous).stroke(Palette.hairline, lineWidth: 1) }
     }
 }

@@ -1,34 +1,61 @@
 import SwiftUI
 
-/// One message. Sent messages sit right in the accent colour; received
-/// ones sit left in neutral grey, as in Messages. Consecutive messages from
-/// one sender form a run: the name shows on the first, the time and status
-/// under the last.
+/// Where a bubble sits in a run of messages from one sender. Inside a run
+/// the corner nearest the sender tightens, so the run reads as one block.
+enum BubblePosition {
+    case single, first, middle, last
+
+    init(startsRun: Bool, endsRun: Bool) {
+        switch (startsRun, endsRun) {
+        case (true, true): self = .single
+        case (true, false): self = .first
+        case (false, false): self = .middle
+        case (false, true): self = .last
+        }
+    }
+
+    func shape(fromMe: Bool) -> UnevenRoundedRectangle {
+        let big = Radius.bubble, small = Radius.xs
+        let top = self == .middle || self == .last ? small : big
+        let bottom = self == .first || self == .middle ? small : big
+        return UnevenRoundedRectangle(topLeadingRadius: fromMe ? big : top,
+                                      bottomLeadingRadius: fromMe ? big : bottom,
+                                      bottomTrailingRadius: fromMe ? bottom : big,
+                                      topTrailingRadius: fromMe ? top : big,
+                                      style: .continuous)
+    }
+}
+
+/// One message. Yours are `bubbleSent` with the prism rim, the signature
+/// Iris detail; theirs are solid `bubbleReceived`. Time and status show
+/// under the last bubble of a run.
 ///
-/// WHISPER: a received whisper (text or image) stays blurred until the
-/// pointer is over it. The sender sees their own whispers clearly, marked
-/// with a moon.
+/// WHISPER: a received whisper stays blurred, with a "Hover to reveal"
+/// hint, until hovered or focused (it takes keyboard focus). The sender
+/// sees their own whispers clearly, marked with a moon.
 ///
-/// ATTACHMENTS: images show inline; other files as a card. Transfers show
-/// live progress; finished ones offer Open, Save As… and Show in Finder.
+/// ATTACHMENTS: images show inline; other files as a card with the
+/// spectrum progress track while they transfer.
 struct MessageBubbleView: View {
     let message: Message
     var isGroup = false
     var startsRun = true
     var endsRun = true
+    /// Just came in: rises 4 pt and fades in. History never animates.
+    var arriving = false
 
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(MessageRouter.self) private var router
     @Environment(\.localDeviceID) private var localDeviceID
+    @Environment(\.messageTextScale) private var textScale
 
     @State private var isHovering = false
+    @FocusState private var isFocused: Bool
 
     private var isFromMe: Bool { message.senderID == localDeviceID }
-    private var obscured: Bool { message.isWhisper && !isFromMe && !isHovering }
+    private var obscured: Bool { message.isWhisper && !isFromMe && !isHovering && !isFocused }
     private var progress: Double? { viewModel.transferProgress[message.id] }
-    private var bubbleShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous)
-    }
+    private var position: BubblePosition { BubblePosition(startsRun: startsRun, endsRun: endsRun) }
 
     /// Problems always show their status, even mid-run.
     private var showsMeta: Bool {
@@ -38,27 +65,31 @@ struct MessageBubbleView: View {
     var body: some View {
         if let event = message.systemEvent {
             Text(event)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.irisCaption)
+                .foregroundStyle(Palette.inkFaint)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                .padding(.vertical, Space.s3)
         } else {
-            HStack(alignment: .bottom) {
-                if isFromMe { Spacer(minLength: 80) }
-                VStack(alignment: isFromMe ? .trailing : .leading, spacing: 3) {
+            HStack(alignment: .bottom, spacing: 0) {
+                if isFromMe { Spacer(minLength: 0) }
+                VStack(alignment: isFromMe ? .trailing : .leading, spacing: Space.s1) {
                     if isGroup && !isFromMe && startsRun {
                         Text(viewModel.displayName(for: message.senderID))
-                            .font(.caption.weight(.medium))
+                            .font(.irisCaption)
                             .foregroundStyle(.secondary)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, Space.s3)
                     }
                     content
-                    if showsMeta { metaRow.padding(.horizontal, 6) }
+                    if showsMeta { metaRow }
                 }
-                if !isFromMe { Spacer(minLength: 80) }
+                .containerRelativeFrame(.horizontal, alignment: isFromMe ? .trailing : .leading) { width, _ in
+                    min(width * 0.72, 440)
+                }
+                if !isFromMe { Spacer(minLength: 0) }
             }
-            .padding(.top, startsRun ? 10 : 2)
+            .padding(.top, startsRun ? Space.s4 : Space.hair)
+            .modifier(ArrivalEffect(active: arriving))
         }
     }
 
@@ -75,20 +106,17 @@ struct MessageBubbleView: View {
 
     private var textBubble: some View {
         Text(message.text)
-            .blur(radius: obscured ? 7 : 0)
-            .padding(.horizontal, 13)
-            .padding(.vertical, 8)
-            .bubble(fromMe: isFromMe)
-            .overlay {
-                if obscured {
-                    Image(systemName: "eye.slash.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .allowsHitTesting(false)
-                }
-            }
-            .animation(.easeOut(duration: 0.16), value: isHovering)
+            .font(.irisBody(scale: textScale))
+            .lineSpacing(3 * textScale)
+            .blur(radius: obscured ? 6 : 0)
+            .padding(.horizontal, Space.s3)
+            .padding(.vertical, Space.s2)
+            .bubble(fromMe: isFromMe, position: position)
+            .overlay { if obscured { WhisperHint() } }
+            .animation(Motion.reveal, value: obscured)
             .onHover { isHovering = $0 }
+            .focusable(message.isWhisper && !isFromMe)
+            .focused($isFocused)
             .textSelection(.enabled)
             .contextMenu {
                 Button("Copy") {
@@ -96,6 +124,7 @@ struct MessageBubbleView: View {
                     NSPasteboard.general.setString(message.text, forType: .string)
                 }
             }
+            .accessibilityLabel(message.isWhisper && !isFromMe ? "Whisper: \(message.text)" : message.text)
     }
 
     // MARK: - Attachments
@@ -106,91 +135,36 @@ struct MessageBubbleView: View {
             if message.isImageAttachment {
                 imageBubble(url)
             } else {
-                fileCard
+                AttachmentCard(name: message.attachmentName ?? "File", size: message.attachmentSize ?? 0,
+                               state: isFromMe && message.status == .queued ? .sending(progress ?? 0) : .done,
+                               onOpen: { viewModel.openAttachment(message) },
+                               onSave: { viewModel.saveAttachment(message) },
+                               onReveal: { viewModel.revealAttachment(message) })
+                    .blur(radius: obscured ? 6 : 0)
+                    .onHover { isHovering = $0 }
+                    .contextMenu { attachmentMenu }
             }
         } else {
-            pendingCard
+            AttachmentCard(name: message.attachmentName ?? "File", size: message.attachmentSize ?? 0,
+                           state: message.status == .failed ? .failed : .receiving(progress ?? 0))
         }
     }
 
     private func imageBubble(_ url: URL) -> some View {
-        AttachmentThumbnailView(url: url)
+        let shape = position.shape(fromMe: isFromMe)
+        return AttachmentThumbnailView(url: url)
             .blur(radius: obscured ? 18 : 0)
-            .clipShape(bubbleShape)
-            .overlay { bubbleShape.stroke(.separator, lineWidth: 0.5) }
-            .overlay {
-                if obscured {
-                    Image(systemName: "eye.slash.fill")
-                        .foregroundStyle(.white)
-                        .shadow(radius: 4)
-                        .allowsHitTesting(false)
-                }
-            }
+            .clipShape(shape)
+            .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
+            .overlay { if obscured { WhisperHint() } }
             .overlay { sendingProgressOverlay }
-            .animation(.easeOut(duration: 0.16), value: isHovering)
+            .animation(Motion.reveal, value: obscured)
             .onHover { isHovering = $0 }
+            .focusable(message.isWhisper && !isFromMe)
+            .focused($isFocused)
             .onTapGesture(count: 2) { viewModel.openAttachment(message) }
             .contextMenu { attachmentMenu }
-    }
-
-    private var fileCard: some View {
-        HStack(spacing: 10) {
-            fileIcon(systemImage: "doc.fill")
-            VStack(alignment: .leading, spacing: 2) {
-                Text(message.attachmentName ?? "File")
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                Text(sizeText)
-                    .font(.caption)
-                    .opacity(0.7)
-                if message.status == .queued, let progress {
-                    ProgressView(value: progress)
-                        .controlSize(.small)
-                        .frame(width: 150)
-                        .tint(isFromMe ? .white : .accentColor)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .bubble(fromMe: isFromMe)
-        .onTapGesture(count: 2) { viewModel.openAttachment(message) }
-        .contextMenu { attachmentMenu }
-    }
-
-    /// Incoming attachment without local bytes yet.
-    private var pendingCard: some View {
-        HStack(spacing: 10) {
-            if message.status == .failed {
-                fileIcon(systemImage: "exclamationmark.triangle.fill", tint: .red)
-            } else {
-                fileIcon(systemImage: "arrow.down")
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(message.attachmentName ?? "File")
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                if message.status == .failed {
-                    Text("Transfer failed").font(.caption).foregroundStyle(.red)
-                } else {
-                    Text("Receiving · \(sizeText)").font(.caption).foregroundStyle(.secondary)
-                    ProgressView(value: progress ?? 0)
-                        .controlSize(.small)
-                        .frame(width: 150)
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .bubble(fromMe: false)
-    }
-
-    private func fileIcon(systemImage: String, tint: Color? = nil) -> some View {
-        Image(systemName: systemImage)
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(isFromMe ? AnyShapeStyle(.tint) : AnyShapeStyle(.white))
-            .frame(width: 34, height: 34)
-            .background(isFromMe ? AnyShapeStyle(.white) : AnyShapeStyle(tint ?? .accentColor), in: Circle())
+            .accessibilityLabel(message.attachmentName ?? "Photo")
     }
 
     /// A ring of progress over an image while it uploads.
@@ -220,46 +194,43 @@ struct MessageBubbleView: View {
         }
     }
 
-    private var sizeText: String {
-        (message.attachmentSize ?? 0).formatted(.byteCount(style: .file))
-    }
-
     // MARK: - Time and status
 
     private var metaRow: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.s1) {
             if message.isWhisper {
-                Image(systemName: "moon.fill").foregroundStyle(.indigo).help("Whisper")
+                Image(systemName: "moon.fill").help("Whisper").accessibilityLabel("Whisper")
             }
             if message.arrivedLate {
                 Text("Arrived late ·").italic()
             }
-            Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+            Text(DateLabel.time(message.timestamp))
             if isFromMe {
                 statusLabel.help(statusHelp)
             }
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
+        .font(.irisCaption)
+        .foregroundStyle(Palette.inkFaint)
+        .padding(.horizontal, Space.s1)
     }
 
     @ViewBuilder
     private var statusLabel: some View {
         switch message.status {
         case .queued, .receiving:
-            Text("· Sending")
+            Text("· Sending…")
         case .sent:
             Text("· Sent")
         case .delivered:
             Text("· Delivered")
         case .failed:
-            Label("Not Delivered", systemImage: "exclamationmark.circle.fill")
+            Label("Not sent", systemImage: "exclamationmark.circle.fill")
                 .labelStyle(.titleAndIcon)
-                .foregroundStyle(.red)
+                .foregroundStyle(Palette.danger)
         case .refused:
             Label("Refused", systemImage: "nosign")
                 .labelStyle(.titleAndIcon)
-                .foregroundStyle(.orange)
+                .foregroundStyle(Palette.danger)
         }
     }
 
@@ -276,7 +247,7 @@ struct MessageBubbleView: View {
         case .queued, .receiving: return "Waiting to send…"
         case .sent: return "Sent"
         case .delivered: return "Delivered"
-        case .failed: return "Not delivered"
+        case .failed: return "Not sent"
         case .refused: return "Refused by \(refusedBy)"
         }
     }
@@ -287,40 +258,178 @@ struct MessageBubbleView: View {
     }
 }
 
-// MARK: - Bubble fill
+// MARK: - Bubble chrome
 
 extension View {
-    /// Accent for sent, neutral grey for received. On a wallpaper the
-    /// received bubble becomes a material so it stays legible.
-    func bubble(fromMe: Bool) -> some View {
-        modifier(BubbleFill(fromMe: fromMe))
+    /// The bubble fill for a message: `bubbleSent` with a soft highlight
+    /// and the prism rim for yours, solid `bubbleReceived` for theirs. In
+    /// Increase contrast every bubble gets a 3:1 border.
+    func bubble(fromMe: Bool, position: BubblePosition = .single) -> some View {
+        let shape = position.shape(fromMe: fromMe)
+        return Group {
+            if fromMe {
+                self
+                    .foregroundStyle(Palette.onBubbleSent)
+                    .tint(Palette.onBubbleSent)
+                    .background {
+                        shape.fill(Palette.bubbleSent)
+                            .overlay {
+                                shape.fill(RadialGradient(colors: [.white.opacity(0.16), .clear],
+                                                          center: .topLeading, startRadius: 0, endRadius: 160))
+                            }
+                    }
+                    .prismRim(shape)
+            } else {
+                self
+                    .foregroundStyle(.primary)
+                    .background(Palette.bubbleReceived, in: shape)
+            }
+        }
+        .overlay { shape.stroke(Palette.bubbleBorder, lineWidth: 1).allowsHitTesting(false) }
     }
 }
 
-private struct BubbleFill: ViewModifier {
-    let fromMe: Bool
-    @Environment(ThemeManager.self) private var theme
+/// "Hover to reveal" over a blurred whisper.
+private struct WhisperHint: View {
+    var body: some View {
+        Label("Hover to reveal", systemImage: "eye.slash")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .allowsHitTesting(false)
+            .transition(.opacity)
+    }
+}
+
+/// A message that just arrived rises 4 pt and fades in over 180 ms. Under
+/// Reduce Motion it doesn't animate.
+private struct ArrivalEffect: ViewModifier {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Metrics.bubbleRadius, style: .continuous)
-        if fromMe {
+        if active && !reduceMotion {
             content
-                .foregroundStyle(.white)
-                .background(theme.accentColor, in: shape)
-        } else if theme.hasWallpaper {
-            content
-                .foregroundStyle(.primary)
-                .background(.regularMaterial, in: shape)
+                .opacity(shown ? 1 : 0)
+                .offset(y: shown ? 0 : 4)
+                .onAppear { withAnimation(Motion.standard) { shown = true } }
         } else {
             content
-                .foregroundStyle(.primary)
-                .background(Color.receivedBubble, in: shape)
         }
     }
 }
 
-/// Three dots pulsing in turn while someone types.
+// MARK: - Attachment card
+
+/// A file in the thread: name, size, the spectrum progress track while it
+/// moves, then Open, Save As… and Show in Finder.
+struct AttachmentCard: View {
+    enum Phase: Equatable {
+        case sending(Double)
+        case receiving(Double)
+        case done
+        case failed
+    }
+
+    let name: String
+    let size: Int
+    let state: Phase
+    var onOpen: (() -> Void)?
+    var onSave: (() -> Void)?
+    var onReveal: (() -> Void)?
+
+    private var sizeText: String { size.formatted(.byteCount(style: .file)) }
+
+    private var detail: String {
+        switch state {
+        case .sending(let fraction), .receiving(let fraction):
+            let percent = Int((fraction * 100).rounded())
+            return "\(percent)% of \(sizeText)"
+        case .done:
+            return sizeText
+        case .failed:
+            return "Transfer failed"
+        }
+    }
+
+    private var fraction: Double? {
+        switch state {
+        case .sending(let value), .receiving(let value): return value
+        default: return nil
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s1) {
+            HStack(spacing: 10) {
+                Image(systemName: state == .failed ? "exclamationmark.circle.fill" : "doc.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(state == .failed ? AnyShapeStyle(Palette.danger) : AnyShapeStyle(.tint))
+                    .frame(width: 36, height: 36)
+                    .background(Palette.selection, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                VStack(alignment: .leading, spacing: Space.hair) {
+                    Text(name).font(.irisHeadline).lineLimit(1).truncationMode(.middle)
+                    Text(detail)
+                        .font(.irisCaption)
+                        .monospacedDigit()
+                        .foregroundStyle(state == .failed ? AnyShapeStyle(Palette.danger) : AnyShapeStyle(.secondary))
+                }
+                Spacer(minLength: 0)
+            }
+            if let fraction {
+                ProgressTrack(fraction: fraction).padding(.top, Space.s1)
+            }
+            if state == .done, onOpen != nil {
+                HStack(spacing: Space.s2) {
+                    Button("Open") { onOpen?() }.glassButtonStyle()
+                    Button("Save As…") { onSave?() }.plainAccentButtonStyle()
+                    Button("Show in Finder") { onReveal?() }.plainAccentButtonStyle()
+                }
+                .font(.irisLabel)
+                .controlSize(.small)
+                .padding(.top, Space.s1)
+            }
+        }
+        .padding(Space.s3)
+        .frame(width: 280)
+        .background(Palette.surfaceSunken, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Radius.md, style: .continuous).stroke(Palette.hairline, lineWidth: 1) }
+        .foregroundStyle(.primary)
+        .onTapGesture(count: 2) { onOpen?() }
+    }
+}
+
+/// The 4 pt transfer track: the only place the whole spectrum moves.
+struct ProgressTrack: View {
+    let fraction: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Palette.hairline)
+                Capsule()
+                    .fill(LinearGradient(colors: [Palette.prismRose, Palette.prismAmber, Palette.prismAqua,
+                                                  Palette.prismSky, Palette.prismViolet],
+                                         startPoint: .leading, endPoint: .trailing))
+                    .frame(width: max(4, proxy.size.width * min(max(fraction, 0), 1)))
+            }
+        }
+        .frame(height: 4)
+        .animation(.easeOut(duration: 0.24), value: fraction)
+        .accessibilityElement()
+        .accessibilityLabel("Transfer")
+        .accessibilityValue("\(Int((fraction * 100).rounded())) percent")
+    }
+}
+
+// MARK: - Typing
+
+/// Three dots pulsing in a received bubble while someone types. They hold
+/// still under Reduce Motion.
 struct TypingIndicatorBubble: View {
+    var name: String?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var animating = false
 
     var body: some View {
@@ -328,20 +437,22 @@ struct TypingIndicatorBubble: View {
             HStack(spacing: 4) {
                 ForEach(0..<3, id: \.self) { index in
                     Circle()
-                        .fill(.secondary)
+                        .fill(Palette.inkFaint)
                         .frame(width: 7, height: 7)
-                        .opacity(animating ? 1 : 0.3)
-                        .animation(.easeInOut(duration: 0.5).repeatForever(autoreverses: true)
-                            .delay(Double(index) * 0.18), value: animating)
+                        .opacity(reduceMotion ? 0.7 : (animating ? 1 : 0.35))
+                        .offset(y: animating && !reduceMotion ? -2 : 0)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
+                            .delay(Double(index) * 0.15), value: animating)
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 12)
+            .padding(.vertical, 13)
             .bubble(fromMe: false)
-            Spacer(minLength: 80)
+            Spacer(minLength: 0)
         }
-        .padding(.top, 10)
+        .padding(.top, Space.s4)
         .onAppear { animating = true }
-        .accessibilityLabel("Typing")
+        .accessibilityElement()
+        .accessibilityLabel(name.map { "\($0) is typing" } ?? "Typing")
     }
 }

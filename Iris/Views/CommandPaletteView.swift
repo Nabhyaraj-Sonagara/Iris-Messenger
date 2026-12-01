@@ -57,19 +57,19 @@ struct CommandPaletteView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .font(.title3)
+                    .font(.system(size: 15))
                     .foregroundStyle(.secondary)
                 TextField("Search chats, or type / for commands", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.title3)
+                    .font(.system(size: 15))
                     .focused($focused)
                     .onSubmit { runSelected() }
             }
-            .padding(.horizontal, 18)
-            .frame(height: 52)
+            .padding(.horizontal, Space.s4)
+            .frame(height: 48)
 
             if !items.isEmpty || !query.isEmpty {
-                Divider().padding(.horizontal, 12)
+                Rectangle().fill(Palette.hairline).frame(height: 1).padding(.horizontal, Space.s3)
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(spacing: 2) {
@@ -84,11 +84,12 @@ struct CommandPaletteView: View {
                             }
                             if items.isEmpty {
                                 Text("No results")
+                                    .font(.irisCallout)
                                     .foregroundStyle(.secondary)
-                                    .padding(16)
+                                    .padding(Space.s4)
                             }
                         }
-                        .padding(8)
+                        .padding(Space.s2)
                     }
                     .frame(maxHeight: 360)
                     .onChange(of: selection) { _, index in proxy.scrollTo(index) }
@@ -96,8 +97,7 @@ struct CommandPaletteView: View {
             }
         }
         .frame(width: 580)
-        .glassSurface(in: RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
+        .glassSurface(in: RoundedRectangle(cornerRadius: Radius.xl, style: .continuous), weight: .strong)
         .onAppear {
             focused = true
             selection = 0
@@ -119,43 +119,51 @@ struct CommandPaletteView: View {
 
     @ViewBuilder
     private func row(_ item: Item, selected: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             switch item {
             case .conversation(let conversation, let title):
-                let other = conversation.memberIDs.first { $0 != localDeviceID }
-                AvatarView(kind: conversation.isGroup ? .group : .person(name: title),
-                           key: conversation.isGroup ? conversation.id.uuidString : (other ?? ""), size: 28)
-                Text(title)
+                Group {
+                    if conversation.isGroup {
+                        Image(systemName: "person.2.fill").font(.system(size: 10)).foregroundStyle(.secondary)
+                    } else {
+                        PresenceDot(online: conversation.memberIDs.contains {
+                            $0 != localDeviceID && viewModel.isOnline(deviceID: $0)
+                        })
+                    }
+                }
+                .frame(width: 18)
+                Text(title).font(.irisHeadline)
                 Spacer()
-                Text(conversation.isGroup ? "Group" : "Chat").font(.caption).foregroundStyle(.secondary)
-            case .room(let id, let title):
-                AvatarView(kind: .room, key: id.uuidString, size: 28)
-                Text(title)
+                Text(conversation.isGroup ? "Group" : "Device").font(.irisCaption).foregroundStyle(Palette.inkFaint)
+            case .room(_, let title):
+                Image(systemName: "timer").font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(width: 18)
+                Text(title).font(.irisHeadline)
                 Spacer()
-                Text("Room").font(.caption).foregroundStyle(.secondary)
+                Text("Room").font(.irisCaption).foregroundStyle(Palette.inkFaint)
             case .command(let command, let available, let reason):
                 Image(systemName: Self.symbol(for: command.id))
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(command.title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: Space.hair) {
+                    Text(command.title).font(.irisCallout)
                     if let reason, !available {
-                        Text(reason).font(.caption).foregroundStyle(.secondary)
+                        Text(reason).font(.irisCaption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if let slash = command.slash {
-                    Text("/\(slash)").font(.callout.monospaced()).foregroundStyle(.secondary)
+                    Text("/\(slash)").font(.irisMonoCaption).foregroundStyle(.secondary)
                 }
             }
         }
-        .opacity(isAvailable(item) ? 1 : 0.45)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .opacity(isAvailable(item) ? 1 : Palette.disabledOpacity)
+        .padding(.horizontal, Space.s3)
+        .frame(minHeight: 34)
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.tint.opacity(0.2))
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(Palette.selection)
             }
         }
     }
@@ -227,21 +235,21 @@ struct SlashSuggestionsView: View {
                     let reason = context.flatMap { command.unavailableReason($0) }
                     HStack(spacing: 10) {
                         Text("/\(command.slash ?? command.id)")
-                            .font(.callout.monospaced().weight(.medium))
-                        Text(command.title).foregroundStyle(.secondary)
+                            .font(.irisMonoBody.weight(.medium))
+                        Text(command.title).font(.irisCallout).foregroundStyle(.secondary)
                         Spacer()
                         if let reason {
-                            Text(reason).font(.caption).foregroundStyle(.tertiary)
+                            Text(reason).font(.irisCaption).foregroundStyle(Palette.inkFaint)
                         }
                     }
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, Space.s3)
                     .padding(.vertical, 5)
-                    .opacity(reason == nil ? 1 : 0.5)
+                    .opacity(reason == nil ? 1 : Palette.disabledOpacity)
                 }
             }
-            .padding(6)
+            .padding(Space.s1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .glassSurface(in: RoundedRectangle(cornerRadius: Metrics.cardRadius + 4, style: .continuous))
+            .glassSurface(in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous), weight: .strong)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

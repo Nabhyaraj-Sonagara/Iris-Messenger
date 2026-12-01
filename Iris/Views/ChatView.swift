@@ -2,7 +2,8 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// A conversation: messages, then a floating glass composer. Drop files
+/// A conversation: the thread on `surface`, filling the window, with the
+/// toolbar group and the composer floating over it on glass. Drop files
 /// anywhere to send them.
 struct ChatView: View {
     let conversationID: UUID
@@ -14,10 +15,12 @@ struct ChatView: View {
     @Query private var contacts: [Contact]
 
     @State private var draft = ""
-    @State private var whisperMode = false
     @State private var showingFileImporter = false
     @State private var showingGroupInfo = false
+    @State private var showingDeviceInfo = false
     @State private var isDropTargeted = false
+    /// Messages from others newer than this animate in.
+    @State private var openedAt = Date()
 
     init(conversationID: UUID) {
         self.conversationID = conversationID
@@ -30,6 +33,7 @@ struct ChatView: View {
     private var conversation: Conversation? { conversationMatches.first }
     private var isGroup: Bool { conversation?.isGroup == true }
     private var isReadOnly: Bool { conversation?.removedSelf == true }
+    private var whisperMode: Bool { viewModel.isWhispering(in: conversationID) }
 
     private var peerDeviceID: String? {
         guard let conversation, !conversation.isGroup else { return nil }
@@ -60,22 +64,24 @@ struct ChatView: View {
     private var title: String { conversation.map { viewModel.title(of: $0) } ?? "Chat" }
 
     private var subtitle: String {
-        if !typingNames.isEmpty { return "\(typingNames.joined(separator: ", ")) typing…" }
+        if !typingNames.isEmpty {
+            return isGroup ? "\(typingNames.joined(separator: ", ")) typing…" : "typing…"
+        }
         if isReadOnly { return "You're no longer in this group" }
         if let conversation, conversation.isGroup {
             let online = conversation.memberIDs.filter { $0 != localDeviceID && viewModel.isOnline(deviceID: $0) }.count
             return "\(conversation.memberIDs.count) members · \(online) online"
         }
-        let verified = peerContact?.trust == .verified ? " · Verified" : ""
-        return (isOnline ? "Online" : "Offline") + verified
+        return peerDeviceID.map { viewModel.shortID(forDevice: $0) } ?? ""
     }
 
     var body: some View {
         messageList
-            .safeAreaInset(edge: .top, spacing: 0) { keyBanners }
+            .safeAreaInset(edge: .top, spacing: 0) { keyWarning }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isReadOnly { readOnlyBar } else { composer }
             }
+            .surfaceBackground()
             .navigationTitle(title)
             .navigationSubtitle(subtitle)
             .toolbar { toolbar }
@@ -83,6 +89,9 @@ struct ChatView: View {
                 if let conversation { GroupInfoView(group: conversation) }
             }
             .onChange(of: viewModel.filePickerRequest) { _, _ in showingFileImporter = true }
+            .onChange(of: viewModel.deviceInfoRequest) { _, _ in
+                if isGroup { showingGroupInfo = true } else { showingDeviceInfo = true }
+            }
             .onChange(of: draft) { _, newValue in viewModel.draftChanged(newValue, in: conversationID) }
             .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.item],
                           allowsMultipleSelection: true) { result in
@@ -98,64 +107,62 @@ struct ChatView: View {
             .overlay { dropOverlay }
     }
 
+    // MARK: - Toolbar
+
+    /// One toolbar group, primary action trailing. Every item is also in
+    /// the Conversation menu.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if let peerDeviceID {
-            ToolbarItem(placement: .primaryAction) {
-                SignalStrengthView(presence: presence)
-            }
-            ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .primaryAction) {
+            if let peerDeviceID {
+                SignalBars(latency: presence?.latency, online: presence != nil)
+                    .padding(.horizontal, 6)
                 Button {
                     viewModel.verify(deviceID: peerDeviceID)
                 } label: {
-                    Label("Verify", systemImage: peerContact?.trust == .verified ? "checkmark.seal.fill" : "checkmark.seal")
+                    Label("Encryption Details", systemImage: pendingKeyContacts.isEmpty ? "lock.shield"
+                                                                                       : "exclamationmark.shield.fill")
                 }
-                .help(peerContact?.trust == .verified ? "Verified with a safety code" : "Verify this Mac with a safety code")
+                .help(peerContact?.trust == .verified ? "Encryption details · Verified"
+                                                      : "Encryption details · Compare safety codes")
+                Button { showingDeviceInfo = true } label: {
+                    Label("Device Info", systemImage: "info.circle")
+                }
+                .help("Device info")
+                .popover(isPresented: $showingDeviceInfo, arrowEdge: .bottom) {
+                    if let contact = peerContact {
+                        DeviceInfoView(contact: contact, presence: presence)
+                    }
+                }
             }
-        }
-        if isGroup {
-            ToolbarItem(placement: .primaryAction) {
-                Button { showingGroupInfo = true } label: { Label("Members", systemImage: "person.2") }
-                    .help("Group members")
+            if isGroup {
+                Button { showingGroupInfo = true } label: {
+                    Label("Group Info", systemImage: "info.circle")
+                }
+                .help("Members")
             }
         }
     }
 
+    /// The changed-key warning. One notice at a time, pinned under the toolbar.
     @ViewBuilder
-    private var keyBanners: some View {
-        if !pendingKeyContacts.isEmpty {
-            VStack(spacing: 8) {
-                ForEach(pendingKeyContacts) { contact in
-                    HStack(spacing: 10) {
-                        Image(systemName: "exclamationmark.shield.fill")
-                            .foregroundStyle(.orange)
-                        Text("\(contact.displayName) may have a new key.")
-                            .font(.callout)
-                        Spacer(minLength: 8)
-                        Button("Verify") { viewModel.verify(deviceID: contact.deviceID) }
-                            .buttonStyle(.borderedProminent)
-                            .tint(.orange)
-                            .controlSize(.small)
-                    }
-                    .padding(.leading, 16)
-                    .padding(.trailing, 8)
-                    .frame(height: Metrics.controlHeight + 4)
-                    .glassSurface(in: Capsule())
-                }
+    private var keyWarning: some View {
+        if let contact = pendingKeyContacts.first {
+            NoticeCapsule(tone: .warning, systemImage: "exclamationmark.shield.fill",
+                          text: "\(contact.displayName) has a new security key. Verify before sending.") {
+                Button("Verify…") { viewModel.verify(deviceID: contact.deviceID) }
+                    .glassButtonStyle()
+                    .controlSize(.small)
+                    .font(.irisLabel)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.horizontal, Space.s4)
+            .padding(.top, Space.s2)
         }
     }
 
     private var readOnlyBar: some View {
-        Label("You left this group. You keep what you already received.", systemImage: "lock")
-            .font(.callout)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 16)
-            .frame(height: Metrics.controlHeight)
-            .glassSurface(in: Capsule())
-            .padding(.bottom, 16)
+        NoticeCapsule(systemImage: "lock", text: "You left this group. You keep what you already received.")
+            .padding(.bottom, Space.s4)
     }
 
     // MARK: - Messages
@@ -167,43 +174,45 @@ struct ChatView: View {
         })
         return ScrollView {
             LazyVStack(spacing: 0) {
+                NoticeCapsule(systemImage: "lock.shield", text: encryptionNote)
+                    .padding(.top, Space.s3)
+                    .padding(.bottom, Space.s2)
                 if messages.isEmpty {
-                    emptyState.padding(.top, 100)
+                    emptyState.padding(.top, 72)
                 }
                 ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
                     if let day = rows[index].dayHeader {
                         DayHeader(date: day)
                     }
                     MessageBubbleView(message: message, isGroup: isGroup,
-                                      startsRun: rows[index].startsRun, endsRun: rows[index].endsRun)
+                                      startsRun: rows[index].startsRun || rows[index].dayHeader != nil,
+                                      endsRun: rows[index].endsRun,
+                                      arriving: message.senderID != localDeviceID && message.timestamp > openedAt)
                 }
                 if !typingNames.isEmpty {
-                    TypingIndicatorBubble()
-                        .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomLeading)))
+                    TypingIndicatorBubble(name: typingNames.first)
+                        .transition(.opacity)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 12)
+            .padding(.horizontal, Space.s4)
+            .padding(.bottom, Space.s3)
         }
         .defaultScrollAnchor(.bottom)
         .softScrollEdges()
-        .animation(.spring(duration: 0.3), value: typingNames)
+        .animation(Motion.standard, value: typingNames)
+    }
+
+    private var encryptionNote: String {
+        isGroup ? "Messages in \(title) are end-to-end encrypted to each member."
+                : "Messages with \(title) are end-to-end encrypted."
     }
 
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            if let peerDeviceID {
-                AvatarView(kind: .person(name: title), key: peerDeviceID, size: 72, isOnline: isOnline)
-            } else {
-                AvatarView(kind: .group, key: conversationID.uuidString, size: 72)
-            }
-            Text(title).font(.title2.weight(.semibold))
-            Label(isGroup ? "Encrypted to each member" : "End-to-end encrypted", systemImage: "lock.fill")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        VStack(spacing: Space.s2) {
+            Text("No messages yet").serif(.titleSerif)
             Text("Say hello, or drop a file here to send it.")
-                .font(.callout)
-                .foregroundStyle(.tertiary)
+                .font(.irisCallout)
+                .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity)
     }
@@ -212,45 +221,21 @@ struct ChatView: View {
 
     private var composer: some View {
         ComposerBar(draft: $draft,
-                    placeholder: whisperMode ? "Whisper" : (isGroup ? "Message \(title)" : "Message"),
+                    placeholder: "Message \(title)",
                     isWhisper: whisperMode,
                     suggestions: draft.hasPrefix("/") ? viewModel.commandContext() : nil,
-                    onSend: send) {
-            Menu {
-                Button { showingFileImporter = true } label: {
-                    Label("Send a File…", systemImage: "paperclip")
-                }
-                Button { viewModel.sendNudge(in: conversationID) } label: {
-                    Label("Nudge", systemImage: "hand.wave")
-                }
-                .disabled(!isOnline)
-                Divider()
-                Toggle(isOn: $whisperMode) {
-                    Label("Whisper", systemImage: "moon")
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 15, weight: .semibold))
-            }
-            .menuStyle(.button)
-            .buttonStyle(.plain)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .glassCircle()
-            .help("Send a file, nudge, or whisper")
-        }
+                    onSend: send,
+                    onNudge: isOnline ? { viewModel.sendNudge(in: conversationID) } : nil,
+                    onAttach: { showingFileImporter = true },
+                    onToggleWhisper: { viewModel.toggleWhisper(in: conversationID) })
     }
 
     @ViewBuilder
     private var dropOverlay: some View {
         if isDropTargeted {
             ZStack {
-                Rectangle().fill(.tint.opacity(0.06))
-                Label("Drop to send", systemImage: "arrow.down.doc.fill")
-                    .font(.title3.weight(.medium))
-                    .padding(.horizontal, 20)
-                    .frame(height: 48)
-                    .glassSurface(in: Capsule())
+                Rectangle().fill(Color.accentColor.opacity(0.06))
+                NoticeCapsule(systemImage: "arrow.down.doc", text: "Drop to send to \(title)")
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -266,67 +251,157 @@ struct ChatView: View {
     }
 }
 
-/// The floating composer: an actions button, a glass text field, and a
-/// send button that appears once there is something to send. On macOS 26
-/// the three are one glass group and morph into each other.
-struct ComposerBar<Leading: View>: View {
+// MARK: - Composer
+
+/// The message input: one strong-glass capsule with Nudge, Attach, the
+/// field, the Whisper toggle and Send. Return sends. In Whisper Mode the
+/// moon fills, the text turns italic and the capsule takes the prism rim.
+struct ComposerBar: View {
     @Binding var draft: String
     let placeholder: String
     var isWhisper = false
     /// When set, slash-command suggestions show above the field.
     var suggestions: CommandContext?
     let onSend: () -> Void
-    @ViewBuilder var leading: Leading
+    /// Nil hides the button (rooms) or, for nudge, disables it while offline.
+    var onNudge: (() -> Void)?
+    var onAttach: (() -> Void)?
+    var onToggleWhisper: (() -> Void)?
 
-    @Environment(ThemeManager.self) private var theme
+    @Environment(\.messageTextScale) private var textScale
     @FocusState private var focused: Bool
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.s2) {
             if draft.hasPrefix("/") {
                 SlashSuggestionsView(draft: draft, context: suggestions)
             }
-            GlassGroup(spacing: 10) {
-                HStack(alignment: .bottom, spacing: 10) {
-                    leading
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        if isWhisper {
-                            Image(systemName: "moon.fill")
-                                .foregroundStyle(.indigo)
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                        TextField(placeholder, text: $draft, axis: .vertical)
-                            .textFieldStyle(.plain)
-                            .lineLimit(1...6)
-                            .focused($focused)
-                            .onSubmit(onSend)
+            HStack(alignment: .bottom, spacing: Space.s1) {
+                if onAttach != nil || onToggleWhisper != nil {
+                    Button { onNudge?() } label: { Image(systemName: "hand.wave") }
+                        .buttonStyle(IconButtonStyle())
+                        .disabled(onNudge == nil)
+                        .help("Nudge (⌃⌘N)")
+                        .accessibilityLabel("Nudge")
+                }
+                if let onAttach {
+                    Button(action: onAttach) { Image(systemName: "paperclip") }
+                        .buttonStyle(IconButtonStyle())
+                        .help("Attach File… (⇧⌘A)")
+                        .accessibilityLabel("Attach File")
+                }
+                TextField(isWhisper ? "Whisper…" : placeholder, text: $draft, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13 * textScale))
+                    .italic(isWhisper)
+                    .lineLimit(1...6)
+                    .focused($focused)
+                    .onSubmit(onSend)
+                    .padding(.horizontal, Space.s1)
+                    .padding(.vertical, 6)
+                    .frame(minHeight: 30)
+                if let onToggleWhisper {
+                    Button(action: onToggleWhisper) { Image(systemName: isWhisper ? "moon.fill" : "moon") }
+                        .buttonStyle(IconButtonStyle(isOn: isWhisper))
+                        .help(isWhisper ? "Whisper Mode is on (⌃⌘W)" : "Whisper Mode (⌃⌘W)")
+                        .accessibilityLabel("Whisper Mode")
+                        .accessibilityAddTraits(isWhisper ? .isSelected : [])
+                }
+                Button(action: onSend) { Image(systemName: "arrow.up") }
+                    .buttonStyle(IconButtonStyle(variant: .accent))
+                    .disabled(!canSend)
+                    .keyboardShortcut(.defaultAction)
+                    .help("Send")
+                    .accessibilityLabel("Send")
+            }
+            .padding(3)
+            .frame(minHeight: 38)
+            .glassSurface(in: RoundedRectangle(cornerRadius: 19, style: .continuous), weight: .strong)
+            .modifier(WhisperRim(active: isWhisper))
+        }
+        .padding(.horizontal, Space.s4)
+        .padding(.top, Space.s2)
+        .padding(.bottom, Space.s3)
+        .animation(Motion.reveal, value: isWhisper)
+        .onAppear { focused = true }
+    }
+}
+
+private struct WhisperRim: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.prismRim(RoundedRectangle(cornerRadius: 19, style: .continuous))
+        } else {
+            content
+        }
+    }
+}
+
+// MARK: - Device info
+
+/// Conversation › Device Info (⌘I): who this Mac is and how it's connected.
+private struct DeviceInfoView: View {
+    let contact: Contact
+    let presence: PeerPresence?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s3) {
+            VStack(alignment: .leading, spacing: Space.hair) {
+                Text(contact.displayName).font(.irisTitle)
+                Text(String(contact.peerID.prefix(8)))
+                    .font(.irisMonoCaption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            Grid(alignment: .leading, horizontalSpacing: Space.s4, verticalSpacing: Space.s2) {
+                GridRow {
+                    label("Status")
+                    HStack(spacing: Space.s2) {
+                        PresenceDot(online: presence != nil)
+                        Text(presence == nil ? "Offline" : "Online")
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .frame(minHeight: Metrics.controlHeight)
-                    .glassSurface(in: RoundedRectangle(cornerRadius: Metrics.controlHeight / 2, style: .continuous))
-                    if canSend {
-                        Button(action: onSend) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(.white)
-                                .glassCircle(tint: isWhisper ? .indigo : theme.accentColor)
+                }
+                if let presence {
+                    GridRow {
+                        label("Latency")
+                        HStack(spacing: Space.s2) {
+                            SignalBars(latency: presence.latency, online: true)
+                            Text(presence.latency.map { "\(Int(($0 * 1000).rounded())) ms" } ?? "Measuring…")
+                                .monospacedDigit()
                         }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut(.defaultAction)
-                        .help("Send")
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                    }
+                }
+                GridRow {
+                    label("Security")
+                    Text(contact.pendingPublicKey != nil ? "New key, not verified"
+                         : contact.trust == .verified ? "Verified" : "Not verified")
+                        .foregroundStyle(contact.pendingPublicKey != nil ? AnyShapeStyle(Palette.danger)
+                                                                         : AnyShapeStyle(.primary))
+                }
+                if let address = contact.lastKnownAddress {
+                    GridRow {
+                        label("Address")
+                        Text(address).font(.irisMonoBody).textSelection(.enabled)
+                    }
+                }
+                if let name = contact.deviceName, name != contact.displayName {
+                    GridRow {
+                        label("Calls itself")
+                        Text(name)
                     }
                 }
             }
+            .font(.irisCallout)
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
-        .padding(.bottom, 14)
-        .animation(.spring(duration: 0.3, bounce: 0.25), value: canSend)
-        .animation(.spring(duration: 0.3), value: isWhisper)
-        .onAppear { focused = true }
+        .padding(Space.s4)
+        .frame(width: 280, alignment: .leading)
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
     }
 }

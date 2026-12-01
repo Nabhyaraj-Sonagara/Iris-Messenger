@@ -22,6 +22,10 @@
 	<string>14.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.social-networking</string>
+	<!-- Cormorant Garamond (SIL OFL, Resources/Fonts/OFL.txt): the
+	     design system's serif, copied to the bundle's Resources folder. -->
+	<key>ATSApplicationFontsPath</key>
+	<string>.</string>
 
 	<!-- REQUIRED: macOS (14 Sonoma+/15 Sequoia) shows a Local Network
 	     permission prompt the first time the app browses or advertises

@@ -36,6 +36,14 @@ final class IrisViewModel: UIEventSink {
     var paletteVisible = false
     /// Set by `ChatView` when `/send` asks for the file picker.
     var filePickerRequest = 0
+    /// Bumped by Conversation › Device Info (⌘I); the open chat shows it.
+    var deviceInfoRequest = 0
+    /// Conversations with Whisper Mode on (Conversation › Whisper Mode, ⌃⌘W).
+    var whisperConversations: Set<UUID> = []
+    /// The contact being renamed (Conversation › Rename Device…, ⌘R).
+    var renameTarget: Contact?
+    /// File › Add Device… (⌘N).
+    var showingAddDevice = false
 
     // MARK: Dependencies
 
@@ -375,6 +383,45 @@ final class IrisViewModel: UIEventSink {
         }
         let prefix = message.senderID == localDeviceID && !message.isSystem ? "You: " : ""
         return (prefix + text, message.timestamp)
+    }
+
+    /// A device's short ID, shown under its name: the first 8 characters of its peer ID.
+    func shortID(forDevice deviceID: String) -> String {
+        if let contact = conversations.contact(deviceID) { return String(contact.peerID.prefix(8)) }
+        if let session = router.session(forDevice: deviceID) { return String(session.peerID.prefix(8)) }
+        return String(deviceID.prefix(8))
+    }
+
+    // MARK: - Menu commands on the open conversation
+
+    /// The selected conversation, unless it's a room.
+    var selectedConversation: Conversation? {
+        selectedConversationID.flatMap { conversations.conversation($0) }
+    }
+
+    /// The other Mac in the selected one-to-one chat.
+    var selectedContact: Contact? {
+        guard let conversation = selectedConversation, !conversation.isGroup,
+              let deviceID = conversations.peerDeviceID(of: conversation) else { return nil }
+        return conversations.contact(deviceID)
+    }
+
+    /// Whether the selected conversation accepts messages.
+    var canMessageSelection: Bool {
+        guard let conversation = selectedConversation else { return false }
+        return !conversation.removedSelf
+    }
+
+    func isWhispering(in conversationID: UUID) -> Bool {
+        whisperConversations.contains(conversationID)
+    }
+
+    func toggleWhisper(in conversationID: UUID) {
+        if whisperConversations.contains(conversationID) {
+            whisperConversations.remove(conversationID)
+        } else {
+            whisperConversations.insert(conversationID)
+        }
     }
 
     func typingNames(in conversationID: UUID) -> [String] {

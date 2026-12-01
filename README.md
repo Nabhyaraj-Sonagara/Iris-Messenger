@@ -27,33 +27,39 @@ first time (the build isn't notarized by Apple, so macOS asks once).
 
 ## Using it
 
-- Macs on your network appear as avatars under **Nearby** at the top of
-  the sidebar. Click one to start a chat; that click is what saves (pins)
-  its key. Drop files on a contact's avatar to send them.
-- **This Mac** is at the bottom of the sidebar; click it to copy **your
-  ID** (the first 8 characters of your key's fingerprint).
+- **Devices** in the sidebar are the Macs you message: a green dot when
+  one is online (a hollow ring when not), its name and ID, and either an
+  unread count or its latency. **Nearby** lists Macs on the network you
+  haven't messaged; click one to start a chat, which is what saves (pins)
+  its key. Drop files on a device to send them.
+- **This Mac** at the foot of the sidebar shows **your ID** (the first 8
+  characters of your key's fingerprint); click to copy it.
 - Messages from a Mac you haven't chatted with go to **Message Requests**
-  in the chat list — no sound, no badge — where you Accept or Decline.
-- **Verify**: the seal button in a chat's toolbar (or right-click →
-  Verify…) runs a safety-code check. Both Macs show four emoji; if they
-  match, the key is the right one. If a contact's key ever changes, its
-  chat shows a banner until you verify and accept or keep the old key.
-- **New** (✎ in the sidebar toolbar): a group of up to 8 (you're the
-  admin), a room (temporary, never saved), or a connection by IP address.
+  under Devices — no sound, no badge — where you Accept or Decline.
+- **Encryption Details** (the shield in a chat's toolbar, ⌥⌘E) compares
+  safety codes: both Macs show four emoji, and if they match the key is
+  the right one. If a contact's key changes, the chat shows a warning
+  until you verify and accept it or keep the old key.
+- **+** in the sidebar toolbar: **Add Device…** (⌘N, by IP address),
+  **New Group…** (⇧⌘N, up to 8, you're the admin) and **New Room…**
+  (⌥⌘N, temporary, never saved).
+- The message field has **Nudge** (bounces their Dock and menu bar icon,
+  ⌃⌘N), **Attach** (a file up to 100 MB one-to-one, 25 MB in groups, or
+  drag and drop, ⇧⌘A), **Whisper Mode** (messages stay blurred until they
+  hover over them, ⌃⌘W) and Send. All of them are in the **Conversation**
+  menu too, with Device Info (⌘I) and Rename Device… (⌘R).
 - **⌘K** searches chats and runs commands; type **/** in a chat for the
   same commands (`/nudge`, `/whisper`, `/room 30m`, `/verify`, …).
 - Messages wait in an outbox for up to 7 days and are sent as soon as the
-  other Mac is reachable. Under your last message you'll see Sending,
+  other Mac is reachable. Under your last message you'll see Sending…,
   Sent or Delivered (saved on their Mac).
-- The **+** button next to the message field sends a **file** (up to
-  100 MB one-to-one, 25 MB in groups; or drag and drop), a **nudge**
-  (bounces their Dock and menu bar icon), or turns on **whisper** (the
-  message stays blurred until they hover over it).
+- **View › Text Size** (⌘+, ⌘−, ⌘0) or **Settings › Messages** sets the
+  message text size, 85% to 200%.
 
 ## If discovery doesn't work
 
 Strict networks (client isolation, mDNS filtering) block Bonjour. Use
-**New → Connect by IP Address…** in the sidebar toolbar and enter the other Mac's IP
+**File › Add Device…** (⌘N) and enter the other Mac's IP
 address or host name. Iris dials TCP port **42424**, runs the same
 encrypted handshake, and offers to verify straight away. Also check that
 System Settings → Network → Firewall allows incoming connections.
@@ -81,11 +87,16 @@ tests on every push (`.github/workflows/ci.yml`); releases are described in
 
 ## Design
 
-Iris follows Apple's Liquid Glass design: controls that float over
-content (the message field, the ⌘K panel, notices) are glass on macOS 26
-and translucent on macOS 14–15; content stays plain. **Settings (⌘,) →
-Appearance**: Light/Dark, accent colour, and an optional chat wallpaper.
-**Settings → General**: open at login, automatic updates.
+Iris has its own design system: quiet Liquid Glass with one thread of
+spectrum, the path a message travels. The conversation fills the window
+on a solid surface; glass is only the frame floating over it (the
+sidebar, the toolbar group, the composer, notices). The spectrum appears
+in four places: the rim of your own messages, the composer in Whisper
+Mode, the file-transfer bar, and the mark. The accent is iris violet;
+if you choose your own accent colour in System Settings, Iris follows it.
+Light and dark, Increase contrast and Reduce transparency all follow
+System Settings. Display type is Cormorant Garamond (SIL Open Font
+License, bundled); everything else is SF Pro.
 
 ## Security model
 

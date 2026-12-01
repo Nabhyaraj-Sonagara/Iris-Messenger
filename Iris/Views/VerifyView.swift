@@ -29,23 +29,23 @@ struct VerifyView: View {
 
     var body: some View {
         VStack(spacing: 20) {
-            VStack(spacing: 10) {
-                ZStack(alignment: .bottomTrailing) {
-                    AvatarView(kind: .person(name: name), key: contact?.deviceID ?? peerID, size: 64)
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.white, .tint)
-                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(2))
-                        .offset(x: 6, y: 4)
-                }
-                Text("Verify \(name)").font(.title2.weight(.semibold))
+            VStack(spacing: Space.s1) {
+                Image(systemName: isPendingKey ? "exclamationmark.shield.fill" : "lock.shield")
+                    .font(.system(size: 28, weight: .regular))
+                    .foregroundStyle(isPendingKey ? AnyShapeStyle(Palette.danger) : AnyShapeStyle(.tint))
+                    .padding(.bottom, Space.s1)
+                Text("Encryption with \(name)").serif(.titleSerif)
+                Text(String(peerID.prefix(8)))
+                    .font(.irisMonoCaption)
+                    .foregroundStyle(.secondary)
             }
 
             Group {
                 if !SafetyCode.isAvailable {
-                    Text("Safety codes aren't available in this build.").foregroundStyle(.red)
+                    Text("Safety codes aren't available in this build.").foregroundStyle(Palette.danger)
                 } else if session == nil {
-                    Label("Both Macs must be online to verify.", systemImage: "wifi.slash")
+                    Text("Both Macs must be online to compare codes.")
+                        .font(.irisCallout)
                         .foregroundStyle(.secondary)
                 } else {
                     content
@@ -60,10 +60,10 @@ struct VerifyView: View {
                 }
                 .padding(.top, 6)
             }
-            .font(.callout)
+            .font(.irisCallout)
             .foregroundStyle(.secondary)
 
-            HStack(spacing: 10) {
+            HStack(spacing: Space.s2) {
                 Spacer()
                 Button("Close") {
                     if state.isFinished { router.cancelVerify(peerID: peerID) }
@@ -74,7 +74,7 @@ struct VerifyView: View {
             }
             .controlSize(.large)
         }
-        .padding(24)
+        .padding(Space.s6)
         .frame(width: 460)
     }
 
@@ -82,39 +82,45 @@ struct VerifyView: View {
     private var content: some View {
         switch state {
         case .idle:
-            Text("You'll each see four emoji. Compare them in person or on a call. If they match, nobody is in between.")
-                .font(.callout)
+            Text(isPendingKey
+                 ? "\(name) has a new security key. Compare four emoji in person or on a call before you accept it."
+                 : "Messages with \(name) are end-to-end encrypted. To be sure nobody is in between, compare four emoji in person or on a call.")
+                .font(.irisCallout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
         case .committed, .awaitingReveal, .nonceSent:
             ProgressView("Exchanging codes…")
         case .done:
             if let code {
-                VStack(spacing: 14) {
-                    HStack(spacing: 10) {
+                VStack(spacing: Space.s3) {
+                    HStack(spacing: Space.s2) {
                         ForEach(Array(code.enumerated()), id: \.offset) { _, emoji in
                             Text(emoji)
                                 .font(.system(size: 44))
                                 .frame(width: 76, height: 76)
-                                .background(.quaternary.opacity(0.7),
-                                            in: RoundedRectangle(cornerRadius: Metrics.cardRadius + 4, style: .continuous))
+                                .background(Palette.surfaceSunken,
+                                            in: RoundedRectangle(cornerRadius: Radius.lg, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: Radius.lg, style: .continuous)
+                                        .stroke(Palette.hairline, lineWidth: 1)
+                                }
                         }
                     }
                     .textSelection(.enabled)
                     Text("Do both screens show the same four emoji, in the same order?")
-                        .font(.callout)
+                        .font(.irisCallout)
                         .foregroundStyle(.secondary)
                 }
             }
         case .failed(.mismatch):
-            Label("The codes didn't match. Don't trust this key.", systemImage: "xmark.octagon.fill")
-                .foregroundStyle(.red)
+            Label("The codes didn't match. Don't trust this key.", systemImage: "exclamationmark.shield.fill")
+                .foregroundStyle(Palette.danger)
         case .failed(.timeout):
             Label("The other Mac didn't respond.", systemImage: "clock.badge.exclamationmark")
-                .foregroundStyle(.orange)
+                .foregroundStyle(Palette.warning)
         case .failed(.disconnected):
-            Label("Not connected.", systemImage: "wifi.slash")
-                .foregroundStyle(.orange)
+            Label("Not connected.", systemImage: "circle.dotted")
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -122,7 +128,7 @@ struct VerifyView: View {
     private var actions: some View {
         switch state {
         case .idle, .failed:
-            Button(state == .idle ? "Show Codes" : "Try Again") {
+            Button(state == .idle ? "Compare Codes" : "Try Again") {
                 Task { await router.startVerify(peerID: peerID) }
             }
             .buttonStyle(.borderedProminent)

@@ -92,13 +92,14 @@ struct GroupInfoView: View {
 
     private func memberRow(_ deviceID: String) -> some View {
         HStack(spacing: 10) {
-            AvatarView(kind: .person(name: viewModel.displayName(for: deviceID)), key: deviceID, size: 28,
-                       isOnline: deviceID == localDeviceID ? nil : viewModel.isOnline(deviceID: deviceID))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(viewModel.displayName(for: deviceID))
-                if deviceID == group.adminID {
-                    Text("Admin").font(.caption).foregroundStyle(.secondary)
-                }
+            PresenceDot(online: deviceID == localDeviceID || viewModel.isOnline(deviceID: deviceID))
+            VStack(alignment: .leading, spacing: Space.hair) {
+                Text(deviceID == localDeviceID ? "This Mac" : viewModel.displayName(for: deviceID))
+                    .font(.irisHeadline)
+                Text(deviceID == group.adminID ? "Admin · \(viewModel.shortID(forDevice: deviceID))"
+                                               : viewModel.shortID(forDevice: deviceID))
+                    .font(.irisMonoCaption)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             if deviceID != localDeviceID {
@@ -119,16 +120,16 @@ struct GroupInfoView: View {
         if let member {
             Group {
                 if member.pendingPublicKey != nil {
-                    Label("New key", systemImage: "exclamationmark.shield.fill").foregroundStyle(.orange)
+                    Label("New key", systemImage: "exclamationmark.shield.fill").foregroundStyle(Palette.danger)
                 } else if !member.caps.isEmpty, !member.caps.contains(Capability.groups.rawValue) {
-                    Label("Needs update", systemImage: "arrow.down.circle").foregroundStyle(.orange)
+                    Label("Needs update", systemImage: "arrow.down.circle").foregroundStyle(Palette.warning)
                 } else if member.trust == .verified {
-                    Label("Verified", systemImage: "checkmark.seal.fill").foregroundStyle(.tint)
+                    Label("Verified", systemImage: "checkmark.shield").foregroundStyle(.secondary)
                 } else {
-                    Label("Not verified", systemImage: "seal").foregroundStyle(.secondary)
+                    Label("Not verified", systemImage: "shield").foregroundStyle(Palette.inkFaint)
                 }
             }
-            .font(.caption)
+            .font(.irisCaption)
         }
     }
 }

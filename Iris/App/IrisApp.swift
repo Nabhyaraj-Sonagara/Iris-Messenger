@@ -37,15 +37,40 @@ struct IrisApp: App {
             CommandGroup(replacing: .appInfo) {
                 Button("About Iris") { showAbout() }
             }
-            CommandGroup(after: .textEditing) {
-                Button("Command Palette") { app.services?.viewModel.paletteVisible.toggle() }
-                    .keyboardShortcut("k", modifiers: .command)
-                    .disabled(app.services == nil)
-            }
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { updater.checkForUpdates() }
                     .disabled(!updater.canCheckForUpdates)
             }
+            CommandGroup(replacing: .newItem) {
+                Button("Add Device…") { viewModel?.showingAddDevice = true }
+                    .keyboardShortcut("n", modifiers: .command)
+                    .disabled(viewModel == nil)
+                Button("New Group…") { viewModel?.activeSheet = .groupComposer }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                    .disabled(viewModel == nil)
+                Button("New Room…") { viewModel?.activeSheet = .roomComposer(durationSeconds: nil) }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
+                    .disabled(viewModel == nil)
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Command Palette") { viewModel?.paletteVisible.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
+                    .disabled(viewModel == nil)
+            }
+            SidebarCommands()
+            CommandGroup(after: .sidebar) {
+                Menu("Text Size") {
+                    Button("Bigger") { theme.bigger() }
+                        .keyboardShortcut("+", modifiers: .command)
+                        .disabled(!theme.canGrow)
+                    Button("Smaller") { theme.smaller() }
+                        .keyboardShortcut("-", modifiers: .command)
+                        .disabled(!theme.canShrink)
+                    Button("Default") { theme.resetTextSize() }
+                        .keyboardShortcut("0", modifiers: .command)
+                }
+            }
+            ConversationCommands(viewModel: viewModel)
         }
 
         Settings {
@@ -58,12 +83,14 @@ struct IrisApp: App {
             MenuBarContentView(app: app)
         } label: {
             Image(systemName: app.services?.viewModel.activeNudge == nil
-                  ? "bubble.left.and.bubble.right" : "hand.wave.fill")
+                  ? "bubble.left.and.bubble.right" : "hand.wave")
                 .symbolEffect(.bounce.up, options: .repeat(3),
                               value: app.services?.viewModel.nudgePulse ?? 0)
         }
         .menuBarExtraStyle(.window)
     }
+
+    private var viewModel: IrisViewModel? { app.services?.viewModel }
 
     private func showAbout() {
         var credits = "End-to-end encrypted, local network only."
@@ -83,11 +110,12 @@ struct RootView: View {
     var body: some View {
         switch app.phase {
         case .starting:
-            VStack(spacing: 16) {
-                AppIconView(size: 96)
+            VStack(spacing: Space.s4) {
+                IrisMark(size: 72)
                 ProgressView().controlSize(.small)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.surface)
         case .failed(let kind):
             RecoveryView(app: app, kind: kind)
         case .running(let services):
@@ -100,46 +128,86 @@ struct RootView: View {
     }
 }
 
+/// The Conversation menu: every toolbar and composer action, with its
+/// shortcut, acting on the open chat.
+private struct ConversationCommands: Commands {
+    let viewModel: IrisViewModel?
+
+    private var conversationID: UUID? {
+        guard let viewModel, viewModel.canMessageSelection else { return nil }
+        return viewModel.selectedConversationID
+    }
+
+    var body: some Commands {
+        CommandMenu("Conversation") {
+            Button("Attach File…") { viewModel?.filePickerRequest += 1 }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+                .disabled(conversationID == nil)
+            Button("Nudge") {
+                if let conversationID { viewModel?.sendNudge(in: conversationID) }
+            }
+            .keyboardShortcut("n", modifiers: [.command, .control])
+            .disabled(conversationID == nil)
+            Toggle("Whisper Mode", isOn: Binding(
+                get: { conversationID.map { viewModel?.isWhispering(in: $0) ?? false } ?? false },
+                set: { _ in if let conversationID { viewModel?.toggleWhisper(in: conversationID) } }))
+                .keyboardShortcut("w", modifiers: [.command, .control])
+                .disabled(conversationID == nil)
+            Divider()
+            Button("Device Info") { viewModel?.deviceInfoRequest += 1 }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(viewModel?.selectedConversation == nil)
+            Button("Encryption Details…") {
+                if let contact = viewModel?.selectedContact { viewModel?.verify(deviceID: contact.deviceID) }
+            }
+            .keyboardShortcut("e", modifiers: [.command, .option])
+            .disabled(viewModel?.selectedContact == nil)
+            Button("Rename Device…") { viewModel?.renameTarget = viewModel?.selectedContact }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(viewModel?.selectedContact == nil)
+        }
+    }
+}
+
 /// Compact status popover behind the menu bar icon.
 struct MenuBarContentView: View {
     let app: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.s3) {
             if let services = app.services {
                 let viewModel = services.viewModel
                 HStack(spacing: 10) {
-                    AvatarView(kind: .person(name: viewModel.localName), key: viewModel.localDeviceID, size: 34)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(viewModel.localName).font(.headline).lineLimit(1)
-                        Text("ID \(viewModel.yourID)")
-                            .font(.caption.monospaced())
+                    IrisMark(size: 28)
+                    VStack(alignment: .leading, spacing: Space.hair) {
+                        Text("This Mac · \(viewModel.localName)").font(.irisHeadline).lineLimit(1)
+                        Text(viewModel.yourID)
+                            .font(.irisMonoCaption)
                             .foregroundStyle(.secondary)
                     }
                 }
-                Divider()
+                Rectangle().fill(Palette.hairline).frame(height: 1)
                 let peers = viewModel.presence.values.sorted { ($0.name ?? "") < ($1.name ?? "") }
-                Text(peers.isEmpty ? "No Macs nearby" : "Nearby")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                SectionLabel(peers.isEmpty ? "No Macs nearby" : "Nearby")
                 ForEach(peers) { peer in
-                    HStack(spacing: 8) {
-                        AvatarView(kind: .person(name: peer.name ?? "Mac"), key: peer.peerID, size: 22,
-                                   isOnline: peer.state == .connected)
-                        Text(peer.name ?? "Unnamed Mac").lineLimit(1)
+                    HStack(spacing: 10) {
+                        PresenceDot(online: true)
+                        Text(peer.name ?? String(peer.peerID.prefix(8)))
+                            .font(.irisCallout)
+                            .lineLimit(1)
                         Spacer()
                         if let latency = peer.latency {
-                            Text("\(Int(latency * 1000)) ms")
-                                .font(.caption)
+                            Text("\(Int((latency * 1000).rounded())) ms")
+                                .font(.irisCaption)
                                 .monospacedDigit()
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Palette.inkFaint)
                         }
                     }
                 }
             } else {
-                Text("Starting…").foregroundStyle(.secondary)
+                Text("Starting…").font(.irisCallout).foregroundStyle(.secondary)
             }
-            Divider()
+            Rectangle().fill(Palette.hairline).frame(height: 1)
             HStack {
                 Button("Open Iris") {
                     NSApp.activate()
@@ -151,7 +219,7 @@ struct MenuBarContentView: View {
             }
             .controlSize(.small)
         }
-        .padding(14)
+        .padding(Space.s4)
         .frame(width: 260)
     }
 }
