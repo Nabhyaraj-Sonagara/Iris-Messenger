@@ -56,8 +56,8 @@ The interface was redone on Apple's Liquid Glass guidance:
 * Bubble themes became one accent colour (System by default); old choices
   carry over. Wallpapers stay, off by default.
 * New icon: two glass speech bubbles on a blue squircle
-  (`scripts/make_icon.py`). Its layers are in `design/icon/` for
-  Icon Composer.
+  (`scripts/make_icon.py`). Flat SVG layers for Icon Composer are in
+  `design/icon/`.
 
 ## Left for the author
 
@@ -75,11 +75,11 @@ These need your Mac, your accounts or your secrets (see `docs/RELEASING.md`):
 6. **Manual CUJ checks on two Macs** (CUJ 1–5): CI runs unit and loopback
    tests only; it cannot check Bonjour across two machines, the Local
    Network prompt, Gatekeeper or the UI.
-7. **Optional, macOS 26 icon:** for the full Liquid Glass icon treatment,
-   open Icon Composer (Xcode › Open Developer Tool), drop in
-   `design/icon/background.png` as the background and `glyph.png` as a
-   layer, save as `LanLink/Resources/AppIcon.icon`, and set
-   `ASSETCATALOG_COMPILER_APPICON_NAME` to `AppIcon` (it already is).
+7. **Optional, macOS 26 icon:** build `LanLink/Resources/AppIcon.icon` in
+   Icon Composer from `design/icon/bubble-back.svg` and `bubble-front.svg`
+   on a blue gradient fill (#58B0FF → #164AE2), then push it; the build
+   settings still need wiring for it (project.yml, and Xcode 16.2 in CI
+   can't compile `.icon` files).
 8. After the first `v2.0.0` release, run the exported app once with
    `--lanlink-write-fixture-store <dir>` and commit the result to
    `LanLinkTests/Fixtures/store-v2.0.0/` (item 30 step 11).
