@@ -37,15 +37,31 @@ jobs:
             -destination 'generic/platform=macOS' -derivedDataPath build \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            ENABLE_HARDENED_RUNTIME=NO \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             | tee build/xcodebuild.log | grep -E "error:|warning:|BUILD" || true
           test -d build/Build/Products/Release/Iris.app
 
-      - name: Verify and zip
+      - name: Verify, launch and zip
         run: |
           app=build/Build/Products/Release/Iris.app
           codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --entitlements - --verbose=2 "$app" 2>&1 | grep -E "flags|TeamIdentifier|Signature" || true
           lipo -archs "$app/Contents/MacOS/Iris"
+          # Smoke test: the app must start and keep running. A build that
+          # macOS refuses to launch is never published.
+          cp -R "$app" /Applications/Iris.app
+          open /Applications/Iris.app
+          sleep 15
+          if ! pgrep -x Iris >/dev/null; then
+            echo "::error::Iris did not stay running after launch"
+            ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head
+            for f in $(ls -t ~/Library/Logs/DiagnosticReports/Iris* 2>/dev/null | head -1); do head -n 80 "$f"; done
+            log show --last 2m --style compact --predicate 'process == "Iris" OR eventMessage CONTAINS "Iris"' 2>/dev/null | tail -n 60
+            exit 1
+          fi
+          echo "Iris is running."
+          pkill -x Iris || true
           mkdir -p dist
           ditto -c -k --keepParent "$app" dist/Iris.zip
           cp scripts/install.sh dist/install.sh
