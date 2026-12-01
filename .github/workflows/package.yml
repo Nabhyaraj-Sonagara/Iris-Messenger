@@ -3,7 +3,7 @@ name: Package
 # Builds Iris.app (universal, ad-hoc signed — no certificate or Apple
 # account needed) and publishes it, with install.sh, to the rolling
 # `nightly` pre-release. Install with:
-#   curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
+#   curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | bash
 
 on:
   push:

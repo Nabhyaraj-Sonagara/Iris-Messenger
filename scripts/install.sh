@@ -1,12 +1,12 @@
 #!/bin/bash
 # Installs (or updates) Iris from GitHub Releases. No Xcode needed:
-#   curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
+#   curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | bash
 # Set IRIS_TAG to install another release, e.g. IRIS_TAG=v2.0.0.
 # Set IRIS_DIR to install somewhere other than Applications, e.g.
 # IRIS_DIR=~/Downloads. Iris runs from any folder.
 set -euo pipefail
 
-REPO="Nabhyaraj-Sonagara/LANLink"
+REPO="Nabhyaraj-Sonagara/Iris-Messenger"
 TAG="${IRIS_TAG:-nightly}"
 URL="https://github.com/$REPO/releases/download/$TAG/Iris.zip"
 

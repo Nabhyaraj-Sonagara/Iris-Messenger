@@ -45,7 +45,7 @@
 	     author runs generate_keys (docs/RELEASING.md); the updater stays
 	     off while it is empty. -->
 	<key>SUFeedURL</key>
-	<string>https://github.com/Nabhyaraj-Sonagara/LanLink/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/latest/download/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string></string>
 	<key>SUEnableInstallerLauncherService</key>

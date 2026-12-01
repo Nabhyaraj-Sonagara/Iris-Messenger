@@ -16,7 +16,7 @@ needed.
 Paste this into Terminal:
 
 ```bash
-curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | bash
 ```
 
 It downloads the latest build, checks its SHA-256 checksum, quits Iris
@@ -26,20 +26,20 @@ installed, e.g. `Installed Iris 2.0.0 (build 4)`. To install a tagged
 release instead of the latest build, set `IRIS_TAG`:
 
 ```bash
-curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | IRIS_TAG=v2.0.0 bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | IRIS_TAG=v2.0.0 bash
 ```
 
 To keep Iris somewhere other than Applications, set `IRIS_DIR`. Iris
 runs from any folder, Downloads included:
 
 ```bash
-curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | IRIS_DIR=~/Downloads bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | IRIS_DIR=~/Downloads bash
 ```
 
 ### By hand
 
 1. Download `Iris.zip` from the
-   [nightly release](https://github.com/Nabhyaraj-Sonagara/LANLink/releases/tag/nightly).
+   [nightly release](https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/tag/nightly).
 2. Unzip it. Iris runs from wherever it is: leave it in Downloads or
    drag it to Applications.
 3. Open it. The build is signed but not notarized by Apple, so the first
@@ -73,7 +73,7 @@ General shows where Iris is running from).
 
 If macOS says Iris "cannot be opened because of a problem", open
 **Console › Crash Reports**, select the newest **Iris** report and
-[open an issue](https://github.com/Nabhyaraj-Sonagara/LANLink/issues)
+[open an issue](https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/issues)
 with its first 30 lines.
 
 ## Using it
