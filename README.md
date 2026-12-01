@@ -8,22 +8,60 @@ whispers.
 
 ## Install
 
-Paste this into Terminal (macOS 14 or later):
+Requires macOS 14 Sonoma or later, on Apple silicon or Intel. No Xcode
+needed.
+
+### With one command (recommended)
+
+Paste this into Terminal:
 
 ```bash
 curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
 ```
 
-It downloads the latest build, puts **Iris** in Applications and opens it.
-Run it again to update. Approve the **Local Network** prompt on both Macs.
+It downloads the latest build, checks its SHA-256 checksum, quits Iris
+if it's running, installs it in `/Applications` (or `~/Applications` if
+you can't write there) and opens it. It finishes with the version it
+installed, e.g. `Installed Iris 2.0.0 (build 4)`. To install a tagged
+release instead of the latest build, set `IRIS_TAG`:
 
-Or by hand: download `Iris.zip` from the
-[nightly release](https://github.com/Nabhyaraj-Sonagara/LANLink/releases/tag/nightly),
-unzip it, drag **Iris** to Applications, then **right-click → Open** the
-first time (the build isn't notarized by Apple, so macOS asks once).
+```bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | IRIS_TAG=v2.0.0 bash
+```
 
-<!-- Screenshots of each step go in docs/images/open-anyway-{1,2,3}.png
-     (taken during the release spike, docs/RELEASING.md). -->
+### By hand
+
+1. Download `Iris.zip` from the
+   [nightly release](https://github.com/Nabhyaraj-Sonagara/LANLink/releases/tag/nightly).
+2. Unzip it and drag **Iris** to Applications.
+3. Open it. The build is signed but not notarized by Apple, so the first
+   time macOS says it can't check it. On macOS 15 or later, open
+   **System Settings › Privacy & Security**, scroll down and click
+   **Open Anyway**. On macOS 14, right-click Iris and choose **Open**.
+
+### First launch
+
+- Approve the **Local Network** prompt on both Macs; without it Iris
+  can't find or reach other Macs.
+- After an update macOS may ask whether Iris can use its key in your
+  Keychain. Click **Always Allow**. (Each build has a new ad-hoc
+  signature, so macOS asks again.)
+
+### Updating and removing
+
+- To update, run the install command again. Every push to `main`
+  publishes a new build to the nightly release.
+- To remove Iris, quit it and delete it from Applications. Your messages
+  and settings stay in `~/Library/Containers/com.iris.app`; delete that
+  folder too to remove everything. The identity key is the
+  `com.iris.identity` item in Keychain Access.
+
+### If it won't open
+
+If macOS says Iris "cannot be opened because of a problem", open
+**Console › Crash Reports**, select the newest **Iris** report and
+[open an issue](https://github.com/Nabhyaraj-Sonagara/LANLink/issues)
+with its first 30 lines.
 
 ## Using it
 
