@@ -11,24 +11,30 @@ struct RequestsView: View {
     @Query private var messages: [Message]
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Requests").font(.headline)
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-            .padding(12)
-            Divider()
-            if visibleRequests.isEmpty {
-                ContentUnavailableView("No Requests", systemImage: "tray",
-                                       description: Text("Messages from Macs you haven't accepted appear here."))
-            } else {
-                List(visibleRequests) { request in
-                    row(request)
+        SheetScaffold(title: "Message Requests",
+                      subtitle: "From Macs you haven't chatted with. They can't see whether you've read them.",
+                      width: 460) {
+            Group {
+                if visibleRequests.isEmpty {
+                    ContentUnavailableView("No Requests", systemImage: "tray",
+                                           description: Text("Messages from new Macs appear here."))
+                } else {
+                    ScrollView {
+                        VStack(spacing: 10) {
+                            ForEach(visibleRequests) { request in
+                                card(request)
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 8)
+                    }
                 }
             }
+            .frame(height: 360)
+        } actions: {
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
         }
-        .frame(width: 440, height: 420)
     }
 
     private var visibleRequests: [Contact] {
@@ -40,20 +46,26 @@ struct RequestsView: View {
         return Ordering.sorted(messages.filter { $0.conversationID == id && !$0.isSystem })
     }
 
-    private func row(_ request: Contact) -> some View {
+    private func card(_ request: Contact) -> some View {
         let all = firstMessages(of: request)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(request.displayName).font(.body.weight(.medium))
-                if request.introducedBy != nil {
-                    Text("from a group").font(.caption2).foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                AvatarView(kind: .person(name: request.displayName), key: request.deviceID, size: 34,
+                           isOnline: viewModel.isOnline(deviceID: request.deviceID))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(request.displayName).font(.body.weight(.semibold))
+                    Text(request.introducedBy != nil ? "Met in a group" : "\(all.count) message\(all.count == 1 ? "" : "s")")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("\(all.count) message\(all.count == 1 ? "" : "s")")
-                    .font(.caption2).foregroundStyle(.tertiary)
             }
             if let first = all.first {
-                Text(first.text).font(.callout).lineLimit(3).foregroundStyle(.secondary)
+                Text(first.text)
+                    .lineLimit(3)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .bubble(fromMe: false)
             }
             HStack {
                 Button("Verify…") { viewModel.verify(deviceID: request.deviceID) }
@@ -65,8 +77,8 @@ struct RequestsView: View {
                 }
                 .buttonStyle(.borderedProminent)
             }
-            .controlSize(.small)
         }
-        .padding(.vertical, 4)
+        .padding(14)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: Metrics.cardRadius, style: .continuous))
     }
 }

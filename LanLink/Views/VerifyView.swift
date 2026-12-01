@@ -28,28 +28,42 @@ struct VerifyView: View {
     private var isRequest: Bool { contact?.isRequest == true }
 
     var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "checkmark.shield")
-                .font(.system(size: 34))
-                .foregroundStyle(.tint)
-            Text("Verify \(name)").font(.title2.weight(.semibold))
-
-            if !SafetyCode.isAvailable {
-                Text("Safety codes unavailable in this build").foregroundStyle(.red)
-            } else if session == nil {
-                Text("Not connected").foregroundStyle(.secondary)
-            } else {
-                content
+        VStack(spacing: 20) {
+            VStack(spacing: 10) {
+                ZStack(alignment: .bottomTrailing) {
+                    AvatarView(kind: .person(name: name), key: contact?.deviceID ?? peerID, size: 64)
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white, .tint)
+                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(2))
+                        .offset(x: 6, y: 4)
+                }
+                Text("Verify \(name)").font(.title2.weight(.semibold))
             }
 
-            VStack(alignment: .leading, spacing: 4) {
-                idRow("This Mac", viewModel.identity.peerID)
-                idRow(name, peerID)
+            Group {
+                if !SafetyCode.isAvailable {
+                    Text("Safety codes aren't available in this build.").foregroundStyle(.red)
+                } else if session == nil {
+                    Label("Both Macs must be online to verify.", systemImage: "wifi.slash")
+                        .foregroundStyle(.secondary)
+                } else {
+                    content
+                }
             }
-            .padding(10)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            .frame(minHeight: 110)
 
-            HStack {
+            DisclosureGroup("Device IDs") {
+                VStack(alignment: .leading, spacing: 6) {
+                    idRow("This Mac", viewModel.identity.peerID)
+                    idRow(name, peerID)
+                }
+                .padding(.top, 6)
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+
+            HStack(spacing: 10) {
                 Spacer()
                 Button("Close") {
                     if state.isFinished { router.cancelVerify(peerID: peerID) }
@@ -58,16 +72,17 @@ struct VerifyView: View {
                 .keyboardShortcut(.cancelAction)
                 actions
             }
+            .controlSize(.large)
         }
         .padding(24)
-        .frame(width: 440)
+        .frame(width: 460)
     }
 
     @ViewBuilder
     private var content: some View {
         switch state {
         case .idle:
-            Text("Both Macs must be connected. Start, then compare the four emoji with the other person — in person or on a call.")
+            Text("You'll each see four emoji. Compare them in person or on a call. If they match, nobody is in between.")
                 .font(.callout)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
@@ -75,21 +90,30 @@ struct VerifyView: View {
             ProgressView("Exchanging codes…")
         case .done:
             if let code {
-                Text(code.joined(separator: "  "))
-                    .font(.system(size: 48))
+                VStack(spacing: 14) {
+                    HStack(spacing: 10) {
+                        ForEach(Array(code.enumerated()), id: \.offset) { _, emoji in
+                            Text(emoji)
+                                .font(.system(size: 44))
+                                .frame(width: 76, height: 76)
+                                .background(.quaternary.opacity(0.7),
+                                            in: RoundedRectangle(cornerRadius: Metrics.cardRadius + 4, style: .continuous))
+                        }
+                    }
                     .textSelection(.enabled)
-                Text("Do both screens show the same four emoji in the same order?")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                    Text("Do both screens show the same four emoji, in the same order?")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
             }
         case .failed(.mismatch):
-            Label("Codes did not match — do not trust this key", systemImage: "xmark.octagon.fill")
+            Label("The codes didn't match. Don't trust this key.", systemImage: "xmark.octagon.fill")
                 .foregroundStyle(.red)
         case .failed(.timeout):
-            Label("The other Mac did not respond", systemImage: "clock.badge.exclamationmark")
+            Label("The other Mac didn't respond.", systemImage: "clock.badge.exclamationmark")
                 .foregroundStyle(.orange)
         case .failed(.disconnected):
-            Label("Not connected", systemImage: "wifi.slash")
+            Label("Not connected.", systemImage: "wifi.slash")
                 .foregroundStyle(.orange)
         }
     }
@@ -98,9 +122,10 @@ struct VerifyView: View {
     private var actions: some View {
         switch state {
         case .idle, .failed:
-            Button(state == .idle ? "Start" : "Try Again") {
+            Button(state == .idle ? "Show Codes" : "Try Again") {
                 Task { await router.startVerify(peerID: peerID) }
             }
+            .buttonStyle(.borderedProminent)
             .keyboardShortcut(.defaultAction)
             .disabled(session == nil || !SafetyCode.isAvailable)
         case .done:
@@ -113,18 +138,21 @@ struct VerifyView: View {
                     router.acceptPendingKey(deviceID: contact.deviceID)
                     finish()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             } else if let contact, isRequest {
-                Button("Accept") {
+                Button("They Match — Accept") {
                     viewModel.accept(contact)
                     finish()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             } else {
-                Button("Mark as Verified") {
+                Button("They Match") {
                     router.markVerified(peerID: peerID)
                     finish()
                 }
+                .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
             }
         default:
@@ -139,9 +167,9 @@ struct VerifyView: View {
 
     private func idRow(_ label: String, _ id: String) -> some View {
         HStack {
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(label).font(.caption)
             Spacer()
-            Text(id).font(.system(.caption2, design: .monospaced)).textSelection(.enabled)
+            Text(id).font(.caption.monospaced()).textSelection(.enabled)
         }
     }
 }

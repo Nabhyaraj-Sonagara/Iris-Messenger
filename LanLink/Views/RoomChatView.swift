@@ -6,10 +6,8 @@ struct RoomChatView: View {
     let roomID: UUID
 
     @Environment(LanLinkViewModel.self) private var viewModel
-    @Environment(ThemeManager.self) private var theme
     @Environment(\.localDeviceID) private var localDeviceID
     @State private var draft = ""
-    @FocusState private var inputFocused: Bool
 
     private var room: Room? { viewModel.rooms.rooms[roomID] }
 
@@ -23,31 +21,51 @@ struct RoomChatView: View {
     }
 
     private func content(_ room: Room) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 6) {
-                Text("LanLink won't keep this. Others can still screenshot.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
-                ForEach(room.messages) { message in
-                    bubble(message, room: room)
+        let rows = ChatLayout.rows(room.messages.map {
+            ChatLayout.Entry(senderID: $0.senderID, timestamp: $0.timestamp)
+        })
+        return ScrollView {
+            LazyVStack(spacing: 0) {
+                VStack(spacing: 10) {
+                    AvatarView(kind: .room, key: room.id.uuidString, size: 64)
+                    Text(room.title).font(.title2.weight(.semibold))
+                    Text(room.members.map(\.name).joined(separator: ", "))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Label("Not saved. Others can still take screenshots.", systemImage: "eye.slash")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 24)
+                .frame(maxWidth: .infinity)
+
+                ForEach(Array(room.messages.enumerated()), id: \.element.id) { index, message in
+                    bubble(message, room: room, startsRun: rows[index].startsRun, endsRun: rows[index].endsRun)
                 }
             }
-            .padding(12)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
         }
         .defaultScrollAnchor(.bottom)
-        .safeAreaInset(edge: .bottom, spacing: 0) { inputBar }
+        .softScrollEdges()
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ComposerBar(draft: $draft, placeholder: "Message the room", onSend: send) { EmptyView() }
+        }
         .navigationTitle(room.title)
-        .navigationSubtitle("\(room.members.count) in this room")
+        .navigationSubtitle("\(room.members.count) people · ephemeral")
         .toolbar {
             ToolbarItem(placement: .primaryAction) { countdown(room) }
             ToolbarItem(placement: .primaryAction) {
-                Button(room.creatorID == localDeviceID ? "End Room" : "Leave") {
+                Button(role: .destructive) {
                     viewModel.endRoom(roomID)
+                } label: {
+                    Label(room.creatorID == localDeviceID ? "End Room" : "Leave",
+                          systemImage: room.creatorID == localDeviceID ? "xmark.circle" : "rectangle.portrait.and.arrow.right")
                 }
+                .help(room.creatorID == localDeviceID ? "End the room for everyone" : "Leave the room")
             }
         }
-        .onAppear { inputFocused = true }
     }
 
     @ViewBuilder
@@ -55,82 +73,56 @@ struct RoomChatView: View {
         if let endsAt = room.endsAt {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let remaining = max(0, endsAt.timeIntervalSince(context.date))
-                Gauge(value: min(remaining, total(room, endsAt)), in: 0...total(room, endsAt)) {
-                    EmptyView()
-                } currentValueLabel: {
-                    Text(Duration.seconds(remaining).formatted(.time(pattern: remaining >= 3600 ? .hourMinute : .minuteSecond)))
-                        .font(.caption2.monospacedDigit())
-                }
-                .gaugeStyle(.accessoryCircularCapacity)
-                .scaleEffect(0.6)
-                .help("Ends \(endsAt.formatted(date: .omitted, time: .shortened))")
+                Label(Duration.seconds(remaining).formatted(.time(pattern: remaining >= 3600 ? .hourMinute : .minuteSecond)),
+                      systemImage: "timer")
+                    .monospacedDigit()
+                    .help("Ends at \(endsAt.formatted(date: .omitted, time: .shortened))")
             }
+            .labelStyle(.titleAndIcon)
         } else {
             let creator = room.member(room.creatorID)?.name ?? "the creator"
             Text(room.creatorID == localDeviceID ? "Until you end it" : "Until \(creator) leaves")
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
         }
     }
 
-    private func total(_ room: Room, _ endsAt: Date) -> Double {
-        max(endsAt.timeIntervalSince(room.startedAt), 1)
-    }
-
-    private func bubble(_ message: RoomMessage, room: Room) -> some View {
+    private func bubble(_ message: RoomMessage, room: Room, startsRun: Bool, endsRun: Bool) -> some View {
         let mine = message.senderID == localDeviceID
-        return HStack {
-            if mine { Spacer(minLength: 60) }
-            VStack(alignment: mine ? .trailing : .leading, spacing: 2) {
-                if !mine {
+        return HStack(alignment: .bottom) {
+            if mine { Spacer(minLength: 80) }
+            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+                if !mine && startsRun {
                     Text(room.member(message.senderID)?.name ?? "Someone")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
                 }
                 Text(message.text)
-                    .foregroundStyle(mine ? .white : .primary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background {
-                        if mine {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(theme.bubbleTheme.gradient)
-                        } else {
-                            RoundedRectangle(cornerRadius: 16, style: .continuous).fill(.quaternary)
-                        }
-                    }
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .bubble(fromMe: mine)
+                    .textSelection(.enabled)
                 if message.notDelivered {
-                    Label("Not delivered to everyone", systemImage: "exclamationmark.circle")
+                    Label("Not delivered to everyone", systemImage: "exclamationmark.circle.fill")
                         .font(.caption2)
                         .foregroundStyle(.orange)
+                        .padding(.horizontal, 6)
+                } else if endsRun {
+                    Text(message.timestamp.formatted(date: .omitted, time: .shortened))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
                 }
             }
-            if !mine { Spacer(minLength: 60) }
+            if !mine { Spacer(minLength: 80) }
         }
-    }
-
-    private var inputBar: some View {
-        HStack(spacing: 10) {
-            TextField("Message the room", text: $draft, axis: .vertical)
-                .textFieldStyle(.plain)
-                .lineLimit(1...4)
-                .focused($inputFocused)
-                .onSubmit(send)
-            Button(action: send) {
-                Image(systemName: "arrow.up.circle.fill").font(.title2)
-            }
-            .buttonStyle(.borderless)
-            .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            .keyboardShortcut(.defaultAction)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous), enabled: theme.glassEnabled)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 10)
+        .padding(.top, startsRun ? 10 : 2)
     }
 
     private func send() {
         let text = draft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         draft = ""
         if text.hasPrefix("/"), viewModel.runSlashLine(text) { return }
         viewModel.sendRoomMessage(text, in: roomID)
@@ -157,45 +149,52 @@ struct RoomComposerView: View {
         _minutes = State(initialValue: max(5, (initialDuration ?? 1800) / 60))
     }
 
+    private var durationText: String {
+        minutes >= 60 && minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min"
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
+        SheetScaffold(title: "New Room",
+                      subtitle: "A temporary chat that lives in memory only. Nothing is saved.") {
             Form {
-                TextField("Room name", text: $title, prompt: Text("Quick sync"))
+                TextField("Name", text: $title, prompt: Text("Quick sync"))
                 Section {
-                    Toggle("End automatically", isOn: $limited)
+                    Toggle("End automatically", isOn: $limited.animation())
                     if limited {
-                        Stepper("After \(minutes >= 60 && minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min")",
-                                value: $minutes, in: 5...720, step: 5)
-                    } else {
-                        Text("Lasts until you end it or leave.").font(.caption).foregroundStyle(.secondary)
+                        Stepper("After \(durationText)", value: $minutes, in: 5...720, step: 5)
+                    }
+                } footer: {
+                    if !limited {
+                        Text("Lasts until you end it or quit LanLink.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Section("Who (\(selected.count) of \(ConversationService.maxGroupOthers))") {
+                Section("People · \(selected.count) of \(ConversationService.maxGroupOthers)") {
+                    if contacts.isEmpty {
+                        Text("Chat with someone first. Only contacts can join a room.")
+                            .foregroundStyle(.secondary)
+                    }
                     ContactPicker(contacts: contacts, selected: $selected, limit: ConversationService.maxGroupOthers)
                     ForEach(contacts.filter { selected.contains($0.deviceID) && !$0.caps.isEmpty
                         && !$0.caps.contains(Capability.rooms.rawValue) }) { contact in
-                        Text("\(contact.displayName) can't join (needs update)")
-                            .font(.caption).foregroundStyle(.orange)
+                        Label("\(contact.displayName) needs to update LanLink to join", systemImage: "arrow.down.circle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                     }
                 }
-                Text("Rooms live in memory only. Members who are offline now won't get it.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             .formStyle(.grouped)
-            Divider()
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                Button("Start Room") {
-                    viewModel.createRoom(title: title, members: Array(selected),
-                                         durationSeconds: limited ? minutes * 60 : nil)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(selected.isEmpty)
+            .frame(height: 380)
+        } actions: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Start Room") {
+                viewModel.createRoom(title: title, members: Array(selected),
+                                     durationSeconds: limited ? minutes * 60 : nil)
+                dismiss()
             }
-            .padding(12)
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut(.defaultAction)
+            .disabled(selected.isEmpty)
         }
-        .frame(width: 400, height: 500)
     }
 }

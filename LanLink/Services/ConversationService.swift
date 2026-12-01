@@ -58,6 +58,10 @@ final class ConversationService {
         Ordering.sorted((try? context.fetch(Queries.messages(in: conversationID))) ?? [])
     }
 
+    func latestMessage(in conversationID: UUID) -> Message? {
+        (try? context.fetch(Queries.latestMessage(in: conversationID)))?.first
+    }
+
     func isGroup(_ id: UUID) -> Bool { conversation(id)?.isGroup == true }
 
     func isMember(_ deviceID: String, of conversationID: UUID) -> Bool {

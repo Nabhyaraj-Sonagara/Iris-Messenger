@@ -1,9 +1,5 @@
 import Foundation
 
-enum SidebarMode: String, CaseIterable, Sendable {
-    case list, radar
-}
-
 /// Sheets a command can ask the UI to show.
 enum Sheet: Identifiable, Equatable {
     case filePicker
@@ -33,7 +29,6 @@ enum CommandEffect: Equatable {
     case showError(String)
     case openSheet(Sheet)
     case selectConversation(UUID)
-    case setSidebarMode(SidebarMode)
 }
 
 /// Everything a command may look at.
@@ -300,9 +295,6 @@ enum CommandRegistry {
                         }
                         return .none
                     }),
-            Command(id: "radar", title: "Radar", keywords: ["map", "nearby", "sidebar"], slash: "radar",
-                    unavailableReason: { _ in nil },
-                    run: { _, _ in .setSidebarMode(.radar) }),
             Command(id: "updates", title: "Check for Updates", keywords: ["update", "version", "sparkle"], slash: "updates",
                     unavailableReason: { _ in nil },
                     run: { ctx, _ in

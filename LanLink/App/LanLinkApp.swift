@@ -58,7 +58,7 @@ struct LanLinkApp: App {
             MenuBarContentView(app: app)
         } label: {
             Image(systemName: app.services?.viewModel.activeNudge == nil
-                  ? "dot.radiowaves.left.and.right" : "hand.wave.fill")
+                  ? "bubble.left.and.bubble.right" : "hand.wave.fill")
                 .symbolEffect(.bounce.up, options: .repeat(3),
                               value: app.services?.viewModel.nudgePulse ?? 0)
         }
@@ -83,8 +83,11 @@ struct RootView: View {
     var body: some View {
         switch app.phase {
         case .starting:
-            ProgressView("Starting LanLink…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 16) {
+                AppIconView(size: 96)
+                ProgressView().controlSize(.small)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let kind):
             RecoveryView(app: app, kind: kind)
         case .running(let services):
@@ -102,43 +105,53 @@ struct MenuBarContentView: View {
     let app: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("LanLink", systemImage: "dot.radiowaves.left.and.right")
-                .font(.headline)
+        VStack(alignment: .leading, spacing: 12) {
             if let services = app.services {
                 let viewModel = services.viewModel
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(viewModel.localName).font(.subheadline)
-                    Text("Your ID: \(viewModel.yourID)")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    AvatarView(kind: .person(name: viewModel.localName), key: viewModel.localDeviceID, size: 34)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(viewModel.localName).font(.headline).lineLimit(1)
+                        Text("ID \(viewModel.yourID)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 Divider()
-                let peers = viewModel.presence.values.sorted { $0.peerID < $1.peerID }
-                if peers.isEmpty {
-                    Text("No peers online").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(peers) { peer in
-                        HStack(spacing: 8) {
-                            StatusDot(isOnline: true)
-                            Text(peer.name ?? "Unnamed Mac").font(.caption).lineLimit(1)
-                            Spacer()
-                            if let latency = peer.latency {
-                                Text("\(Int(latency * 1000)) ms")
-                                    .font(.caption2)
-                                    .foregroundStyle(.tertiary)
-                            }
+                let peers = viewModel.presence.values.sorted { ($0.name ?? "") < ($1.name ?? "") }
+                Text(peers.isEmpty ? "No Macs nearby" : "Nearby")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(peers) { peer in
+                    HStack(spacing: 8) {
+                        AvatarView(kind: .person(name: peer.name ?? "Mac"), key: peer.peerID, size: 22,
+                                   isOnline: peer.state == .connected)
+                        Text(peer.name ?? "Unnamed Mac").lineLimit(1)
+                        Spacer()
+                        if let latency = peer.latency {
+                            Text("\(Int(latency * 1000)) ms")
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
                         }
                     }
                 }
             } else {
-                Text("Starting…").font(.caption).foregroundStyle(.secondary)
+                Text("Starting…").foregroundStyle(.secondary)
             }
             Divider()
-            Button("Quit LanLink") { NSApplication.shared.terminate(nil) }
-                .font(.caption)
+            HStack {
+                Button("Open LanLink") {
+                    NSApp.activate()
+                    NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+                }
+                .buttonStyle(.borderedProminent)
+                Spacer()
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+            }
+            .controlSize(.small)
         }
-        .padding(12)
-        .frame(width: 240)
+        .padding(14)
+        .frame(width: 260)
     }
 }

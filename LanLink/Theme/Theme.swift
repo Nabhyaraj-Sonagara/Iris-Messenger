@@ -1,55 +1,58 @@
 import SwiftUI
 import AppKit
 
-// MARK: - Bubble color themes
+// LanLink's design system: system materials, one accent colour, Liquid
+// Glass for the controls that float over content (macOS 26) and a
+// translucent fallback on macOS 14–15. Content itself (messages, lists) is
+// never glass, as Apple's guidance asks.
 
-/// The gradient painted on sent-message bubbles; the first stop doubles as
-/// the app-wide accent (send button, badges, selection tint).
-enum BubbleTheme: String, CaseIterable, Identifiable {
-    case classic, violet, sunset, forest, rose, graphite
+// MARK: - Accent
+
+/// The app accent: the Mac's own accent colour by default, or one of the
+/// system colours.
+enum AccentTheme: String, CaseIterable, Identifiable {
+    case system, blue, purple, pink, red, orange, green, graphite
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .classic:  return "Classic Blue"
-        case .violet:   return "Violet"
-        case .sunset:   return "Sunset"
-        case .forest:   return "Forest"
-        case .rose:     return "Rose"
+        case .system: return "System"
         case .graphite: return "Graphite"
+        default: return rawValue.capitalized
         }
     }
 
-    var colors: [Color] {
+    var color: Color {
         switch self {
-        case .classic:
-            return [Color(red: 0.25, green: 0.55, blue: 1.00), Color(red: 0.05, green: 0.35, blue: 0.90)]
-        case .violet:
-            return [Color(red: 0.62, green: 0.36, blue: 0.98), Color(red: 0.40, green: 0.20, blue: 0.85)]
-        case .sunset:
-            return [Color(red: 1.00, green: 0.55, blue: 0.30), Color(red: 0.93, green: 0.28, blue: 0.45)]
-        case .forest:
-            return [Color(red: 0.20, green: 0.72, blue: 0.48), Color(red: 0.08, green: 0.52, blue: 0.45)]
-        case .rose:
-            return [Color(red: 0.98, green: 0.42, blue: 0.62), Color(red: 0.84, green: 0.20, blue: 0.45)]
-        case .graphite:
-            return [Color(white: 0.48), Color(white: 0.28)]
+        case .system:   return .accentColor
+        case .blue:     return .blue
+        case .purple:   return .purple
+        case .pink:     return .pink
+        case .red:      return .red
+        case .orange:   return .orange
+        case .green:    return .green
+        case .graphite: return .gray
         }
     }
 
-    var accent: Color { colors[0] }
-
-    var gradient: LinearGradient {
-        LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+    /// The bubble themes of LanLink 2.0's first builds, mapped across.
+    init(legacy raw: String) {
+        switch raw {
+        case "classic": self = .blue
+        case "violet": self = .purple
+        case "sunset": self = .orange
+        case "forest": self = .green
+        case "rose": self = .pink
+        case "graphite": self = .graphite
+        default: self = .system
+        }
     }
 }
 
-// MARK: - Chat backgrounds
+// MARK: - Wallpaper
 
-/// The backdrop behind the conversation. Presets render as a MeshGradient
-/// on macOS 15+ (soft, liquid-looking color fields) with a LinearGradient
-/// fallback on macOS 14; `custom` is a user-picked image.
+/// An optional backdrop behind the conversation. Off by default.
 enum ChatBackgroundStyle: String, CaseIterable, Identifiable {
     case plain, aurora, dusk, lagoon, midnight, custom
 
@@ -72,25 +75,17 @@ enum ChatBackgroundStyle: String, CaseIterable, Identifiable {
         case .plain, .custom:
             return nil
         case .aurora:
-            return [Color(red: 0.05, green: 0.32, blue: 0.42),
-                    Color(red: 0.26, green: 0.16, blue: 0.55),
-                    Color(red: 0.10, green: 0.52, blue: 0.46),
-                    Color(red: 0.06, green: 0.10, blue: 0.32)]
+            return [Color(red: 0.05, green: 0.32, blue: 0.42), Color(red: 0.26, green: 0.16, blue: 0.55),
+                    Color(red: 0.10, green: 0.52, blue: 0.46), Color(red: 0.06, green: 0.10, blue: 0.32)]
         case .dusk:
-            return [Color(red: 0.14, green: 0.10, blue: 0.32),
-                    Color(red: 0.82, green: 0.40, blue: 0.26),
-                    Color(red: 0.58, green: 0.20, blue: 0.44),
-                    Color(red: 0.10, green: 0.08, blue: 0.24)]
+            return [Color(red: 0.14, green: 0.10, blue: 0.32), Color(red: 0.82, green: 0.40, blue: 0.26),
+                    Color(red: 0.58, green: 0.20, blue: 0.44), Color(red: 0.10, green: 0.08, blue: 0.24)]
         case .lagoon:
-            return [Color(red: 0.72, green: 0.90, blue: 0.94),
-                    Color(red: 0.50, green: 0.78, blue: 0.90),
-                    Color(red: 0.62, green: 0.88, blue: 0.78),
-                    Color(red: 0.82, green: 0.94, blue: 0.90)]
+            return [Color(red: 0.72, green: 0.90, blue: 0.94), Color(red: 0.50, green: 0.78, blue: 0.90),
+                    Color(red: 0.62, green: 0.88, blue: 0.78), Color(red: 0.82, green: 0.94, blue: 0.90)]
         case .midnight:
-            return [Color(red: 0.05, green: 0.06, blue: 0.13),
-                    Color(red: 0.10, green: 0.13, blue: 0.27),
-                    Color(red: 0.02, green: 0.03, blue: 0.08),
-                    Color(red: 0.08, green: 0.09, blue: 0.20)]
+            return [Color(red: 0.05, green: 0.06, blue: 0.13), Color(red: 0.10, green: 0.13, blue: 0.27),
+                    Color(red: 0.02, green: 0.03, blue: 0.08), Color(red: 0.08, green: 0.09, blue: 0.20)]
         }
     }
 }
@@ -114,25 +109,24 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 
 // MARK: - Theme manager
 
-/// User-customizable appearance, persisted to UserDefaults and injected
-/// into the environment at the App level so every surface reacts live.
+/// User appearance choices, persisted to UserDefaults.
 @MainActor
 @Observable
 final class ThemeManager {
 
     private enum Keys {
-        static let bubble      = "theme.bubble"
+        static let accent      = "theme.accent"
+        static let legacyBubble = "theme.bubble"
         static let background  = "theme.background"
         static let appearance  = "theme.appearance"
-        static let glass       = "theme.glassEnabled"
         static let dim         = "theme.backgroundDim"
         static let customImage = "theme.customBackgroundFile"
     }
 
     private let defaults = UserDefaults.standard
 
-    var bubbleTheme: BubbleTheme {
-        didSet { defaults.set(bubbleTheme.rawValue, forKey: Keys.bubble) }
+    var accent: AccentTheme {
+        didSet { defaults.set(accent.rawValue, forKey: Keys.accent) }
     }
     var background: ChatBackgroundStyle {
         didSet { defaults.set(background.rawValue, forKey: Keys.background) }
@@ -140,56 +134,51 @@ final class ThemeManager {
     var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
     }
-    /// Glass surfaces on chrome (input bar, received bubbles, banners).
-    /// Off = flat system bar fills, for users who want maximum contrast.
-    var glassEnabled: Bool {
-        didSet { defaults.set(glassEnabled, forKey: Keys.glass) }
-    }
-    /// 0…0.6 dark scrim over non-plain backgrounds, for text readability.
+    /// 0…0.6 dark scrim over a wallpaper, for legibility.
     var backgroundDim: Double {
         didSet { defaults.set(backgroundDim, forKey: Keys.dim) }
     }
-    /// File name of the user's background photo inside the container.
+    /// File name of the user's wallpaper photo inside the container.
     private(set) var customBackgroundFile: String? {
         didSet { defaults.set(customBackgroundFile, forKey: Keys.customImage) }
     }
 
     init() {
-        bubbleTheme = BubbleTheme(rawValue: defaults.string(forKey: Keys.bubble) ?? "") ?? .classic
+        if let raw = defaults.string(forKey: Keys.accent), let saved = AccentTheme(rawValue: raw) {
+            accent = saved
+        } else {
+            accent = AccentTheme(legacy: defaults.string(forKey: Keys.legacyBubble) ?? "")
+        }
         background = ChatBackgroundStyle(rawValue: defaults.string(forKey: Keys.background) ?? "") ?? .plain
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
-        glassEnabled = defaults.object(forKey: Keys.glass) == nil
-            ? true : defaults.bool(forKey: Keys.glass)
-        backgroundDim = defaults.object(forKey: Keys.dim) == nil
-            ? 0.15 : defaults.double(forKey: Keys.dim)
+        backgroundDim = defaults.object(forKey: Keys.dim) == nil ? 0.15 : defaults.double(forKey: Keys.dim)
         customBackgroundFile = defaults.string(forKey: Keys.customImage)
     }
+
+    var accentColor: Color { accent.color }
+    var hasWallpaper: Bool { background != .plain }
 
     var customBackgroundURL: URL? {
         customBackgroundFile.map { backgroundsDirectory.appendingPathComponent($0) }
     }
 
     private var backgroundsDirectory: URL {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory,
-                                            in: .userDomainMask).first!
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = base.appendingPathComponent("LanLink/Backgrounds", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
 
     /// Copies the picked image into the container (the picker's
-    /// security-scoped URL wouldn't be readable on the next launch) and
-    /// switches the background to it.
+    /// security-scoped URL wouldn't be readable on the next launch).
     func setCustomBackground(from url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else { return }
-
         let ext = url.pathExtension.isEmpty ? "png" : url.pathExtension
         let name = "background-\(UUID().uuidString.prefix(8)).\(ext)"
         let destination = backgroundsDirectory.appendingPathComponent(name)
         guard (try? data.write(to: destination, options: .atomic)) != nil else { return }
-
         if let old = customBackgroundFile {
             try? FileManager.default.removeItem(at: backgroundsDirectory.appendingPathComponent(old))
         }
@@ -198,70 +187,142 @@ final class ThemeManager {
     }
 }
 
-// MARK: - Liquid Glass surface
+// MARK: - Metrics
+
+enum Metrics {
+    /// Chat bubbles.
+    static let bubbleRadius: CGFloat = 18
+    /// Floating controls (composer, buttons): 36 pt tall, fully rounded.
+    static let controlHeight: CGFloat = 36
+    /// Panels such as the command palette.
+    static let panelRadius: CGFloat = 24
+    /// Cards inside sheets.
+    static let cardRadius: CGFloat = 14
+}
+
+extension Color {
+    /// Received-bubble grey, as in Messages.
+    static let receivedBubble = Color(nsColor: NSColor(name: "LanLinkReceivedBubble") { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.23, green: 0.23, blue: 0.24, alpha: 1)
+            : NSColor(srgbRed: 0.91, green: 0.91, blue: 0.92, alpha: 1)
+    })
+}
+
+// MARK: - Liquid Glass
 
 extension View {
-    /// LanLink's glass surface. On macOS 26+ this is the system's real
-    /// Liquid Glass (`glassEffect`); earlier systems get a hand-built
-    /// approximation — translucent material plus a specular edge highlight.
-    /// `enabled: false` (user preference) falls back to a flat bar fill.
-    @ViewBuilder
-    func liquidGlass(in shape: some InsettableShape, enabled: Bool = true) -> some View {
-        if enabled {
-            modifier(LiquidGlassModifier(shape: shape))
-        } else {
-            background(.bar, in: shape)
-        }
+    /// A Liquid Glass surface for controls that float above content. On
+    /// macOS 26 this is the system's `glassEffect`; macOS 14–15 get a
+    /// translucent material with a hairline edge; Reduce Transparency gets
+    /// an opaque fill.
+    func glassSurface(in shape: some Shape, interactive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(GlassSurface(shape: shape, interactive: interactive, tint: tint))
+    }
+
+    /// A circular glass button face (36 pt).
+    func glassCircle(tint: Color? = nil) -> some View {
+        frame(width: Metrics.controlHeight, height: Metrics.controlHeight)
+            .contentShape(Circle())
+            .glassSurface(in: Circle(), interactive: true, tint: tint)
     }
 }
 
-private struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
+private struct GlassSurface<S: Shape>: ViewModifier {
     let shape: S
+    let interactive: Bool
+    let tint: Color?
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2) // glassEffect needs the macOS 26 SDK (Xcode 26+)
         if #available(macOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
+            content.glassEffect(glass, in: shape)
         } else {
-            legacy(content)
+            fallback(content)
         }
 #else
-        legacy(content)
+        fallback(content)
 #endif
     }
 
-    private func legacy(_ content: Content) -> some View {
-        content
-            .background(.ultraThinMaterial, in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.04)],
-                                   startPoint: .topLeading,
-                                   endPoint: .bottomTrailing),
-                    lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+#if compiler(>=6.2)
+    @available(macOS 26.0, *)
+    private var glass: Glass {
+        var glass = Glass.regular
+        if let tint { glass = glass.tint(tint) }
+        if interactive { glass = glass.interactive() }
+        return glass
+    }
+#endif
+
+    @ViewBuilder
+    private func fallback(_ content: Content) -> some View {
+        if let tint {
+            content.background(tint, in: shape)
+        } else if reduceTransparency {
+            content
+                .background(Color(nsColor: .windowBackgroundColor), in: shape)
+                .overlay { shape.stroke(.separator, lineWidth: 1) }
+        } else {
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay { shape.stroke(.white.opacity(0.18), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.10), radius: 8, y: 2)
+        }
     }
 }
 
-// MARK: - Chat backdrop
+/// Groups glass shapes so they blend and morph into each other on macOS 26.
+struct GlassGroup<Content: View>: View {
+    var spacing: CGFloat = 10
+    @ViewBuilder var content: Content
 
-/// The customizable conversation backdrop: preset gradients (MeshGradient
-/// on macOS 15+), the user's photo, or the plain window background — with
-/// an adjustable dimming scrim for readability.
+    var body: some View {
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) { content }
+        } else {
+            content
+        }
+#else
+        content
+#endif
+    }
+}
+
+extension View {
+    /// Content fades softly under floating bars on macOS 26.
+    @ViewBuilder
+    func softScrollEdges() -> some View {
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            scrollEdgeEffectStyle(.soft, for: .all)
+        } else {
+            self
+        }
+#else
+        self
+#endif
+    }
+}
+
+// MARK: - Wallpaper view
+
+/// The optional conversation wallpaper with its dimming scrim.
 struct ChatBackgroundView: View {
     @Environment(ThemeManager.self) private var theme
-
     @State private var customImage: NSImage?
 
     var body: some View {
         ZStack {
             base
-            if theme.background != .plain {
+            if theme.hasWallpaper {
                 Color.black.opacity(theme.backgroundDim)
             }
         }
-        .task(id: taskKey) {
+        .task(id: "\(theme.background.rawValue)|\(theme.customBackgroundFile ?? "")") {
             guard theme.background == .custom, let url = theme.customBackgroundURL else {
                 customImage = nil
                 return
@@ -270,16 +331,11 @@ struct ChatBackgroundView: View {
         }
     }
 
-    /// Reload trigger for the photo when either the style or file changes.
-    private var taskKey: String {
-        "\(theme.background.rawValue)|\(theme.customBackgroundFile ?? "")"
-    }
-
     @ViewBuilder
     private var base: some View {
         switch theme.background {
         case .plain:
-            Color(nsColor: .windowBackgroundColor)
+            Color(nsColor: .textBackgroundColor)
         case .custom:
             if let customImage {
                 GeometryReader { proxy in
@@ -290,7 +346,7 @@ struct ChatBackgroundView: View {
                         .clipped()
                 }
             } else {
-                Color(nsColor: .windowBackgroundColor)
+                Color(nsColor: .textBackgroundColor)
             }
         default:
             PresetGradient(colors: theme.background.gradientColors ?? [])
@@ -298,19 +354,16 @@ struct ChatBackgroundView: View {
     }
 }
 
-/// One preset backdrop. MeshGradient gives the soft "liquid" color field;
-/// macOS 14 falls back to a diagonal linear gradient of the same stops.
-private struct PresetGradient: View {
+/// A preset wallpaper: a MeshGradient on macOS 15+, linear on macOS 14.
+struct PresetGradient: View {
     let colors: [Color]
 
     var body: some View {
         if #available(macOS 15.0, *) {
             MeshGradient(width: 3, height: 3,
-                         points: [
-                            [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
-                            [0.0, 0.5], [0.55, 0.45], [1.0, 0.5],
-                            [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
-                         ],
+                         points: [[0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
+                                  [0.0, 0.5], [0.55, 0.45], [1.0, 0.5],
+                                  [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]],
                          colors: (0..<9).map { colors[$0 % colors.count] })
         } else {
             LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -318,9 +371,8 @@ private struct PresetGradient: View {
     }
 }
 
-// MARK: - Monospace (the palette and IDs)
+// MARK: - Monospace (IDs and slash commands)
 
 extension Font {
-    /// The one new visual style of the command palette (Technical Plan §10).
     static let lanlinkMono = Font.system(.body, design: .monospaced)
 }

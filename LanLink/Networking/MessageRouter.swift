@@ -76,7 +76,7 @@ final class MessageRouter: FileApprover {
     private(set) var presence: [PeerPresence] = []
     private(set) var verifications: [String: VerifyState] = [:]
     private(set) var codes: [String: [String]] = [:]
-    /// Bumped whenever a payload arrives from a peer (radar pulse).
+    /// Bumped whenever a payload arrives from a peer (the Nearby avatar ripple).
     private(set) var pulses: [String: Int] = [:]
 
     // MARK: Private state
@@ -270,7 +270,7 @@ final class MessageRouter: FileApprover {
 
     // MARK: - User actions that pin
 
-    /// Nearby list and radar. Dials if needed, waits up to `dialTimeout`.
+    /// Nearby shelf. Dials if needed, waits up to `dialTimeout`.
     func openChat(withPeer peerID: String) async -> UUID? {
         if sessions[peerID] == nil {
             await transport.dial(peerID: peerID)

@@ -33,8 +33,6 @@ final class LanLinkViewModel: UIEventSink {
     var verifySheetPeerID: String?
     /// Sheets opened by commands (Phase 4).
     var activeSheet: Sheet?
-    /// List or radar (Phase 6).
-    var sidebarMode: SidebarMode = .list
     var paletteVisible = false
     /// Set by `ChatView` when `/send` asks for the file picker.
     var filePickerRequest = 0
@@ -318,8 +316,6 @@ final class LanLinkViewModel: UIEventSink {
             activeSheet = sheet
         case .selectConversation(let id):
             selectedConversationID = id
-        case .setSidebarMode(let mode):
-            sidebarMode = mode
         }
     }
 
@@ -362,6 +358,23 @@ final class LanLinkViewModel: UIEventSink {
     func presence(forDevice deviceID: String) -> PeerPresence? {
         guard let session = router.session(forDevice: deviceID) else { return nil }
         return presence[session.peerID]
+    }
+
+    /// One line for the sidebar: the newest message, file or event.
+    func preview(of conversationID: UUID) -> (text: String, date: Date)? {
+        guard let message = conversations.latestMessage(in: conversationID) else { return nil }
+        let text: String
+        if let event = message.systemEvent {
+            text = event
+        } else if message.isWhisper && message.senderID != localDeviceID {
+            text = "Whisper"
+        } else if let name = message.attachmentName {
+            text = message.isImageAttachment ? "Photo" : name
+        } else {
+            text = message.text
+        }
+        let prefix = message.senderID == localDeviceID && !message.isSystem ? "You: " : ""
+        return (prefix + text, message.timestamp)
     }
 
     func typingNames(in conversationID: UUID) -> [String] {

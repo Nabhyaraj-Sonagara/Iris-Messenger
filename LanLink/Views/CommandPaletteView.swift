@@ -1,11 +1,12 @@
 import SwiftUI
 import SwiftData
 
-/// ⌘K: one field, conversations and commands in one ranked list.
+/// ⌘K: one field, conversations and commands in one ranked list, on a
+/// Spotlight-style glass panel.
 struct CommandPaletteView: View {
     @Environment(LanLinkViewModel.self) private var viewModel
-    @Environment(ThemeManager.self) private var theme
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.localDeviceID) private var localDeviceID
     @Query(sort: \Conversation.lastActivityAt, order: .reverse) private var conversations: [Conversation]
 
     @State private var query = ""
@@ -13,13 +14,14 @@ struct CommandPaletteView: View {
     @FocusState private var focused: Bool
 
     private enum Item: Identifiable {
-        case conversation(UUID, String)
+        case conversation(Conversation, String)
         case room(UUID, String)
         case command(Command, available: Bool, reason: String?)
 
         var id: String {
             switch self {
-            case .conversation(let id, _), .room(let id, _): return id.uuidString
+            case .conversation(let conversation, _): return conversation.id.uuidString
+            case .room(let id, _): return id.uuidString
             case .command(let command, _, _): return "cmd-\(command.id)"
             }
         }
@@ -38,7 +40,7 @@ struct CommandPaletteView: View {
             for conversation in conversations {
                 let title = viewModel.title(of: conversation)
                 if let start = CommandRegistry.matchStart(text, in: title) {
-                    chats.append((.conversation(conversation.id, title), start))
+                    chats.append((.conversation(conversation, title), start))
                 }
             }
         }
@@ -51,39 +53,51 @@ struct CommandPaletteView: View {
     }
 
     var body: some View {
+        let items = self.items
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "command")
+            HStack(spacing: 10) {
+                Image(systemName: "magnifyingglass")
+                    .font(.title3)
                     .foregroundStyle(.secondary)
-                TextField("Search chats or type a command", text: $query)
+                TextField("Search chats, or type / for commands", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.lanlinkMono)
+                    .font(.title3)
                     .focused($focused)
                     .onSubmit { runSelected() }
             }
-            .padding(12)
-            Divider()
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        row(item, selected: index == selection)
-                            .contentShape(Rectangle())
-                            .onTapGesture {
-                                selection = index
-                                runSelected()
+            .padding(.horizontal, 18)
+            .frame(height: 52)
+
+            if !items.isEmpty || !query.isEmpty {
+                Divider().padding(.horizontal, 12)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 2) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                row(item, selected: index == selection)
+                                    .id(index)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        selection = index
+                                        runSelected()
+                                    }
                             }
+                            if items.isEmpty {
+                                Text("No results")
+                                    .foregroundStyle(.secondary)
+                                    .padding(16)
+                            }
+                        }
+                        .padding(8)
                     }
-                    if items.isEmpty {
-                        Text("No matches").font(.caption).foregroundStyle(.secondary).padding(12)
-                    }
+                    .frame(maxHeight: 360)
+                    .onChange(of: selection) { _, index in proxy.scrollTo(index) }
                 }
-                .padding(6)
             }
-            .frame(maxHeight: 320)
         }
-        .frame(width: 480)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 14, style: .continuous), enabled: theme.glassEnabled)
-        .shadow(radius: 20)
+        .frame(width: 580)
+        .glassSurface(in: RoundedRectangle(cornerRadius: Metrics.panelRadius, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 30, y: 12)
         .onAppear {
             focused = true
             selection = 0
@@ -105,38 +119,63 @@ struct CommandPaletteView: View {
 
     @ViewBuilder
     private func row(_ item: Item, selected: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             switch item {
-            case .conversation(_, let title):
-                Image(systemName: "bubble.left.and.bubble.right").frame(width: 18)
+            case .conversation(let conversation, let title):
+                let other = conversation.memberIDs.first { $0 != localDeviceID }
+                AvatarView(kind: conversation.isGroup ? .group : .person(name: title),
+                           key: conversation.isGroup ? conversation.id.uuidString : (other ?? ""), size: 28)
                 Text(title)
                 Spacer()
-                Text("chat").font(.caption2).foregroundStyle(.tertiary)
-            case .room(_, let title):
-                Image(systemName: "timer").frame(width: 18)
+                Text(conversation.isGroup ? "Group" : "Chat").font(.caption).foregroundStyle(.secondary)
+            case .room(let id, let title):
+                AvatarView(kind: .room, key: id.uuidString, size: 28)
                 Text(title)
                 Spacer()
-                Text("room").font(.caption2).foregroundStyle(.tertiary)
+                Text("Room").font(.caption).foregroundStyle(.secondary)
             case .command(let command, let available, let reason):
-                Image(systemName: "chevron.right.2").frame(width: 18)
+                Image(systemName: Self.symbol(for: command.id))
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(command.title)
                     if let reason, !available {
-                        Text(reason).font(.caption2).foregroundStyle(.secondary)
+                        Text(reason).font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 Spacer()
                 if let slash = command.slash {
-                    Text("/\(slash)").font(.lanlinkMono.weight(.light)).foregroundStyle(.secondary)
+                    Text("/\(slash)").font(.callout.monospaced()).foregroundStyle(.secondary)
                 }
             }
         }
-        .font(.lanlinkMono)
         .opacity(isAvailable(item) ? 1 : 0.45)
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(selected ? theme.bubbleTheme.accent.opacity(0.18) : .clear,
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.tint.opacity(0.2))
+            }
+        }
+    }
+
+    private static func symbol(for commandID: String) -> String {
+        switch commandID {
+        case "nudge": return "hand.wave"
+        case "whisper": return "moon"
+        case "send": return "paperclip"
+        case "group": return "person.2"
+        case "members": return "person.badge.plus"
+        case "leave": return "rectangle.portrait.and.arrow.right"
+        case "room": return "timer"
+        case "verify": return "checkmark.seal"
+        case "key": return "key"
+        case "requests": return "tray"
+        case "updates": return "arrow.down.circle"
+        case "settings": return "gearshape"
+        default: return "command"
+        }
     }
 
     private func isAvailable(_ item: Item) -> Bool {
@@ -148,7 +187,10 @@ struct CommandPaletteView: View {
         let list = items
         guard list.indices.contains(selection) else { return }
         switch list[selection] {
-        case .conversation(let id, _), .room(let id, _):
+        case .conversation(let conversation, _):
+            viewModel.selectedConversationID = conversation.id
+            close()
+        case .room(let id, _):
             viewModel.selectedConversationID = id
             close()
         case .command(let command, _, _):
@@ -171,7 +213,7 @@ struct CommandPaletteView: View {
     }
 }
 
-/// Commands matching the "/…" draft, shown above the chat input.
+/// Commands matching the "/…" draft, shown above the composer.
 struct SlashSuggestionsView: View {
     let draft: String
     let context: CommandContext?
@@ -183,20 +225,24 @@ struct SlashSuggestionsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(matches) { command in
                     let reason = context.flatMap { command.unavailableReason($0) }
-                    HStack {
-                        Text("/\(command.slash ?? command.id)").font(.lanlinkMono)
-                        Text(command.title).font(.caption).foregroundStyle(.secondary)
+                    HStack(spacing: 10) {
+                        Text("/\(command.slash ?? command.id)")
+                            .font(.callout.monospaced().weight(.medium))
+                        Text(command.title).foregroundStyle(.secondary)
                         Spacer()
                         if let reason {
-                            Text(reason).font(.caption2).foregroundStyle(.tertiary)
+                            Text(reason).font(.caption).foregroundStyle(.tertiary)
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
                     .opacity(reason == nil ? 1 : 0.5)
                 }
             }
-            .padding(10)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 12)
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glassSurface(in: RoundedRectangle(cornerRadius: Metrics.cardRadius + 4, style: .continuous))
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

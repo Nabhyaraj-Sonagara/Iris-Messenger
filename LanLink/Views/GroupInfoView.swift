@@ -26,16 +26,9 @@ struct GroupInfoView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(group.title ?? "Group").font(.headline)
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }
-            .padding(12)
-            Divider()
-            List {
-                Section("\(group.memberIDs.count) members") {
+        SheetScaffold(title: group.title ?? "Group", subtitle: "\(group.memberIDs.count) members") {
+            Form {
+                Section {
                     ForEach(group.memberIDs, id: \.self) { deviceID in
                         memberRow(deviceID)
                     }
@@ -45,15 +38,25 @@ struct GroupInfoView: View {
                         if adding {
                             ContactPicker(contacts: addable, selected: $addSelection,
                                           limit: RosterReducer.maxMembers - group.memberIDs.count)
-                            Button("Add Selected") {
-                                for deviceID in addSelection { viewModel.addMember(deviceID, to: group) }
-                                addSelection = []
-                                adding = false
+                            HStack {
+                                Button("Cancel") {
+                                    adding = false
+                                    addSelection = []
+                                }
+                                Spacer()
+                                Button("Add \(addSelection.count)") {
+                                    for deviceID in addSelection { viewModel.addMember(deviceID, to: group) }
+                                    addSelection = []
+                                    adding = false
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(addSelection.isEmpty)
                             }
-                            .disabled(addSelection.isEmpty)
                         } else {
-                            Button("Add Members…") { adding = true }
-                                .disabled(addable.isEmpty || group.memberIDs.count >= RosterReducer.maxMembers)
+                            Button { adding = true } label: {
+                                Label("Add Members…", systemImage: "person.badge.plus")
+                            }
+                            .disabled(addable.isEmpty || group.memberIDs.count >= RosterReducer.maxMembers)
                         }
                     }
                 }
@@ -63,8 +66,12 @@ struct GroupInfoView: View {
                     }
                 }
             }
+            .formStyle(.grouped)
+            .frame(height: 380)
+        } actions: {
+            Button("Done") { dismiss() }
+                .keyboardShortcut(.defaultAction)
         }
-        .frame(width: 400, height: 460)
         .confirmationDialog("Remove \(removeTarget.map(viewModel.displayName(for:)) ?? "")?",
                             isPresented: Binding(get: { removeTarget != nil },
                                                  set: { if !$0 { removeTarget = nil } })) {
@@ -84,19 +91,24 @@ struct GroupInfoView: View {
     }
 
     private func memberRow(_ deviceID: String) -> some View {
-        let member = contact(deviceID)
-        return HStack {
-            Text(viewModel.displayName(for: deviceID))
-            if deviceID == group.adminID {
-                Text("admin").font(.caption2).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            AvatarView(kind: .person(name: viewModel.displayName(for: deviceID)), key: deviceID, size: 28,
+                       isOnline: deviceID == localDeviceID ? nil : viewModel.isOnline(deviceID: deviceID))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(viewModel.displayName(for: deviceID))
+                if deviceID == group.adminID {
+                    Text("Admin").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if deviceID != localDeviceID {
-                badge(for: member)
+                badge(for: contact(deviceID))
                 if isAdmin, !group.removedSelf {
-                    Button { removeTarget = deviceID } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless)
-                        .help("Remove from group")
+                    Button { removeTarget = deviceID } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove from group")
                 }
             }
         }
@@ -105,17 +117,18 @@ struct GroupInfoView: View {
     @ViewBuilder
     private func badge(for member: Contact?) -> some View {
         if let member {
-            if member.pendingPublicKey != nil {
-                Label("pending key", systemImage: "exclamationmark.shield.fill")
-                    .foregroundStyle(.orange)
-            } else if !member.caps.isEmpty, !member.caps.contains(Capability.groups.rawValue) {
-                Label("needs update", systemImage: "arrow.down.circle")
-                    .foregroundStyle(.orange)
-            } else if member.trust == .verified {
-                Label("verified", systemImage: "checkmark.shield.fill").foregroundStyle(.green)
-            } else {
-                Label("unverified", systemImage: "shield").foregroundStyle(.secondary)
+            Group {
+                if member.pendingPublicKey != nil {
+                    Label("New key", systemImage: "exclamationmark.shield.fill").foregroundStyle(.orange)
+                } else if !member.caps.isEmpty, !member.caps.contains(Capability.groups.rawValue) {
+                    Label("Needs update", systemImage: "arrow.down.circle").foregroundStyle(.orange)
+                } else if member.trust == .verified {
+                    Label("Verified", systemImage: "checkmark.seal.fill").foregroundStyle(.tint)
+                } else {
+                    Label("Not verified", systemImage: "seal").foregroundStyle(.secondary)
+                }
             }
+            .font(.caption)
         }
     }
 }

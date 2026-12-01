@@ -90,15 +90,15 @@ final class CommandRegistryTests: XCTestCase {
         XCTAssertNil(CommandRegistry.matchStart("xyz", in: "Nudge"))
         XCTAssertEqual(CommandRegistry.matchStart("", in: "Nudge"), 0)
         XCTAssertEqual(CommandRegistry.match("nudge").first?.id, "nudge")
-        XCTAssertEqual(CommandRegistry.match("/radar").first?.id, "radar")
+        XCTAssertEqual(CommandRegistry.match("/room").first?.id, "room")
         // Keywords count: "poke" finds Nudge.
         XCTAssertEqual(CommandRegistry.match("poke").first?.id, "nudge")
         // "upd" starts both /send's "upload" keyword and /updates' "update":
         // same start, so the shorter title ("Send a File") wins.
         XCTAssertEqual(CommandRegistry.match("upd").map(\.id).prefix(2), ["send", "updates"])
         XCTAssertEqual(CommandRegistry.match("updat").first?.id, "updates")
-        // Same start: the shorter title wins ("Radar" before longer titles matching "r" at 0).
-        XCTAssertEqual(CommandRegistry.match("r").first?.id, "radar")
+        // Same start: the shorter title wins ("Requests" before "Start a Room", both "r" at 0).
+        XCTAssertEqual(CommandRegistry.match("r").first?.id, "requests")
         XCTAssertTrue(CommandRegistry.match("qqqq").isEmpty)
     }
 
@@ -212,8 +212,7 @@ final class CommandRegistryTests: XCTestCase {
         XCTAssertEqual(trust.calls, ["accept:zed", "decline:zed"])
     }
 
-    func testRadarUpdatesSettings() {
-        XCTAssertEqual(run("/radar", empty), .setSidebarMode(.radar))
+    func testUpdatesSettings() {
         XCTAssertEqual(run("/updates", empty), .none)
         XCTAssertEqual(updates.checks, 1)
         XCTAssertEqual(run("/settings", empty), .openSheet(.settings))
@@ -222,11 +221,11 @@ final class CommandRegistryTests: XCTestCase {
     func testEveryCommandHasAUniqueSlashAndSheetIDs() {
         let slashes = CommandRegistry.all.compactMap(\.slash)
         XCTAssertEqual(Set(slashes).count, slashes.count)
-        XCTAssertEqual(slashes.count, 13)
+        XCTAssertEqual(slashes.count, 12)
         let sheets: [Sheet] = [.filePicker, .groupComposer, .roomComposer(durationSeconds: 60), .verify(peerID: "p"),
                                .requests, .settings, .chooseContact(commandID: "c")]
         XCTAssertEqual(Set(sheets.map(\.id)).count, sheets.count)
-        XCTAssertTrue(command("radar").isAvailable(empty))
+        XCTAssertTrue(command("settings").isAvailable(empty))
         XCTAssertFalse(command("leave").isAvailable(empty))
     }
 }

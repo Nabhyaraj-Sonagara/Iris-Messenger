@@ -1,9 +1,8 @@
 import SwiftUI
 import SwiftData
 
-/// Root layout: native macOS sidebar + detail split view over the user's
-/// chosen chat backdrop, with transient nudge/error banners floating over
-/// the top edge on glass.
+/// Root layout: the system sidebar and the conversation, with toasts and
+/// the command palette floating above on glass.
 struct ContentView: View {
     @Environment(LanLinkViewModel.self) private var viewModel
     @Environment(ThemeManager.self) private var theme
@@ -14,39 +13,37 @@ struct ContentView: View {
 
         NavigationSplitView {
             SidebarView(selection: $viewModel.selectedConversationID)
-                .navigationSplitViewColumnWidth(min: 230, ideal: 270)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 360)
         } detail: {
             Group {
                 if let id = viewModel.selectedConversationID {
-                    // `.id(id)` resets the chat's local state (draft text,
-                    // whisper toggle) when switching conversations.
+                    // `.id(id)` resets the chat's local state (draft, whisper)
+                    // when switching conversations.
                     if viewModel.rooms.rooms[id] != nil {
                         RoomChatView(roomID: id).id(id)
                     } else {
                         ChatView(conversationID: id).id(id)
                     }
                 } else {
-                    ContentUnavailableView(
-                        "No Chat Selected",
-                        systemImage: "antenna.radiowaves.left.and.right",
-                        description: Text("Pick a chat from the sidebar, or a Mac under Nearby.")
-                    )
+                    WelcomeView()
                 }
             }
             .background { ChatBackgroundView().ignoresSafeArea() }
         }
-        .overlay(alignment: .top) { banners }
+        .overlay(alignment: .top) { toasts }
         .overlay {
             if viewModel.paletteVisible {
                 ZStack(alignment: .top) {
-                    Color.black.opacity(0.15)
+                    Color.black.opacity(0.12)
                         .ignoresSafeArea()
                         .onTapGesture { viewModel.paletteVisible = false }
                     CommandPaletteView()
-                        .padding(.top, 60)
+                        .padding(.top, 72)
+                        .transition(.scale(scale: 0.96, anchor: .top).combined(with: .opacity))
                 }
             }
         }
+        .animation(.spring(duration: 0.28), value: viewModel.paletteVisible)
         .sheet(item: $viewModel.activeSheet) { sheet in
             switch sheet {
             case .groupComposer:
@@ -75,44 +72,63 @@ struct ContentView: View {
         }
         .animation(.spring(duration: 0.35), value: viewModel.activeNudge)
         .animation(.spring(duration: 0.35), value: viewModel.errorBanner)
-        .tint(theme.bubbleTheme.accent)
+        .tint(theme.accentColor)
         .preferredColorScheme(theme.appearance.colorScheme)
     }
 
-    private var banners: some View {
-        VStack(spacing: 6) {
-            if let banner = viewModel.activeNudge {
-                Text(banner)
-                    .font(.callout.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .liquidGlass(in: Capsule(), enabled: theme.glassEnabled)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+    private var toasts: some View {
+        VStack(spacing: 8) {
+            if let nudge = viewModel.activeNudge {
+                Toast(text: nudge, systemImage: "hand.wave.fill")
             }
             if let error = viewModel.errorBanner {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .liquidGlass(in: Capsule(), enabled: theme.glassEnabled)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                Toast(text: error, systemImage: "exclamationmark.triangle.fill", isError: true)
             }
         }
-        .padding(.top, 10)
+        .padding(.top, 12)
     }
 }
 
-/// The classic presence dot: green = online, gray = offline.
-struct StatusDot: View {
-    let isOnline: Bool
+/// Shown when nothing is selected: who you are and what to do next.
+struct WelcomeView: View {
+    @Environment(LanLinkViewModel.self) private var viewModel
+
+    private var nearbyCount: Int { viewModel.presence.count }
 
     var body: some View {
-        Circle()
-            .fill(isOnline ? Color.green : Color.gray.opacity(0.4))
-            .frame(width: 9, height: 9)
-            .animation(.easeInOut(duration: 0.25), value: isOnline)
-            .accessibilityLabel(isOnline ? "Online" : "Offline")
+        VStack(spacing: 18) {
+            AppIconView(size: 112)
+            VStack(spacing: 6) {
+                Text("LanLink")
+                    .font(.largeTitle.weight(.semibold))
+                Text("Private messages between Macs on the same network.\nNo accounts, no servers, end-to-end encrypted.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: nearbyCount > 0 ? "dot.radiowaves.left.and.right" : "magnifyingglass")
+                    .symbolEffect(.variableColor.iterative, options: .repeating, isActive: nearbyCount == 0)
+                Text(nearbyCount == 0 ? "Looking for Macs nearby…"
+                     : "\(nearbyCount) Mac\(nearbyCount == 1 ? "" : "s") nearby — pick one in the sidebar")
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+
+            HStack(spacing: 4) {
+                Text("Press")
+                Text("⌘K").font(.callout.monospaced().weight(.medium))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                Text("to search chats and commands")
+            }
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .padding(.top, 8)
+        }
+        .padding(40)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -125,21 +141,26 @@ struct ChooseContactView: View {
     @Query(sort: \Contact.createdAt) private var contacts: [Contact]
 
     var body: some View {
-        VStack(spacing: 0) {
-            Text("Which contact?").font(.headline).padding(12)
+        SheetScaffold(title: "Which contact?", width: 340) {
             List(contacts.filter { !$0.isRequest }) { contact in
-                Button(contact.displayName) {
+                Button {
                     viewModel.selectedConversationID = Conversation.directID(localDeviceID, contact.deviceID)
                     dismiss()
+                } label: {
+                    HStack(spacing: 10) {
+                        AvatarView(kind: .person(name: contact.displayName), key: contact.deviceID, size: 26,
+                                   isOnline: viewModel.isOnline(deviceID: contact.deviceID))
+                        Text(contact.displayName)
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-            }
-            .padding(12)
+            .frame(height: 260)
+        } actions: {
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
         }
-        .frame(width: 320, height: 360)
     }
 }

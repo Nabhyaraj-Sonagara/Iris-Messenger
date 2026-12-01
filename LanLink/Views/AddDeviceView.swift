@@ -14,34 +14,26 @@ struct AddDeviceView: View {
     private var hostIsValid: Bool { !host.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        VStack(spacing: 0) {
+        SheetScaffold(title: "Connect by IP Address",
+                      subtitle: "For networks that hide Macs from each other. Then compare safety codes to be sure it's the right Mac.",
+                      width: 400) {
             Form {
-                Section {
-                    TextField("IP address or host name", text: $host, prompt: Text("192.168.1.42"))
-                        .font(.system(.body, design: .monospaced))
-                    TextField("Alias (optional)", text: $alias, prompt: Text("John's MacBook"))
-                } footer: {
-                    Text("LanLink connects on port 42424. After connecting, compare safety codes with /verify to make sure it's the right Mac.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                TextField("Address", text: $host, prompt: Text("192.168.1.42"))
+                    .font(.body.monospaced())
+                TextField("Name", text: $alias, prompt: Text("Optional"))
             }
             .formStyle(.grouped)
+            .frame(height: 130)
             .disabled(connecting)
-
-            Divider()
-
-            HStack {
-                if connecting { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                Button("Connect") { connect() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!hostIsValid || connecting)
-            }
-            .padding(12)
+        } actions: {
+            if connecting { ProgressView().controlSize(.small) }
+            Button("Cancel", role: .cancel) { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("Connect") { connect() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+                .disabled(!hostIsValid || connecting)
         }
-        .frame(width: 380, height: 250)
     }
 
     private func connect() {

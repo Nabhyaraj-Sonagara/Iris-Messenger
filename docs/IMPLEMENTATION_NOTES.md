@@ -36,6 +36,29 @@ durable outbox of item 35 is there from the start. Consequences:
 | 46 | `createRoom(...) -> UUID` | `async -> RoomCreation?` (ID plus who "needs update") | the roster is sent live before returning. |
 | 46 | Room option in the group composer | `/room` and the ⌘K palette only | one way in is enough for now. |
 
+## Interface redesign (after Phase 6)
+
+The interface was redone on Apple's Liquid Glass guidance:
+
+* Glass is used only for controls floating over content: the composer,
+  toasts, the ⌘K palette, banners. Messages and lists are never glass.
+  `glassSurface(in:)` and `GlassGroup` in `LanLink/Theme/Theme.swift` use
+  the real `glassEffect` / `GlassEffectContainer` on macOS 26 (behind
+  `#if compiler(>=6.2)`, so Xcode 16 still builds) and a translucent
+  material on macOS 14–15. Reduce Transparency gives solid controls, so
+  the "Liquid Glass surfaces" toggle is gone.
+* The radar (item 47, Technical Plan §11) is replaced by a **Nearby
+  shelf** of avatars at the top of the sidebar: click to chat, drop files
+  on a contact to send, and the avatar ripples when that Mac sends
+  something (still driven by `router.pulses`). `/radar`, `SidebarMode` and
+  `RadarLayout` are removed; `PeerAppearance` (initials, avatar hue) and
+  `ChatLayout` (day headers, message runs) replace them, with tests.
+* Bubble themes became one accent colour (System by default); old choices
+  carry over. Wallpapers stay, off by default.
+* New icon: two glass speech bubbles on a blue squircle
+  (`scripts/make_icon.py`). Its layers are in `design/icon/` for
+  Icon Composer.
+
 ## Left for the author
 
 These need your Mac, your accounts or your secrets (see `docs/RELEASING.md`):
@@ -52,6 +75,11 @@ These need your Mac, your accounts or your secrets (see `docs/RELEASING.md`):
 6. **Manual CUJ checks on two Macs** (CUJ 1–5): CI runs unit and loopback
    tests only; it cannot check Bonjour across two machines, the Local
    Network prompt, Gatekeeper or the UI.
-7. After the first `v2.0.0` release, run the exported app once with
+7. **Optional, macOS 26 icon:** for the full Liquid Glass icon treatment,
+   open Icon Composer (Xcode › Open Developer Tool), drop in
+   `design/icon/background.png` as the background and `glyph.png` as a
+   layer, save as `LanLink/Resources/AppIcon.icon`, and set
+   `ASSETCATALOG_COMPILER_APPICON_NAME` to `AppIcon` (it already is).
+8. After the first `v2.0.0` release, run the exported app once with
    `--lanlink-write-fixture-store <dir>` and commit the result to
    `LanLinkTests/Fixtures/store-v2.0.0/` (item 30 step 11).

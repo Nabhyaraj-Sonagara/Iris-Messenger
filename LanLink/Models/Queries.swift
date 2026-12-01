@@ -42,6 +42,14 @@ enum Queries {
         FetchDescriptor(predicate: messagePredicate(conversationID))
     }
 
+    /// The newest message, for the sidebar preview.
+    static func latestMessage(in conversationID: UUID) -> FetchDescriptor<Message> {
+        var descriptor = FetchDescriptor(predicate: messagePredicate(conversationID),
+                                         sortBy: [SortDescriptor(\Message.timestamp, order: .reverse)])
+        descriptor.fetchLimit = 1
+        return descriptor
+    }
+
     static func messagePredicate(_ conversationID: UUID) -> Predicate<Message> {
         #Predicate { $0.conversationID == conversationID }
     }
