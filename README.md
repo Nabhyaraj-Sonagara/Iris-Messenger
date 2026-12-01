@@ -79,11 +79,15 @@ Open **Settings (⌘,) → Appearance** to make LanLink yours:
 - **Chat background**: preset color-field gradients (rendered as
   MeshGradients on macOS 15+), your own photo, or none — plus a dimming
   slider for readability.
-- **Liquid Glass surfaces**: the input bar, received bubbles and banners
-  sit on glass. Built with Xcode 26 and run on macOS 26 (Tahoe), this is
+- **Liquid Glass surfaces**: the input bar and banners sit on glass;
+  messages stay on solid fills, since Apple's HIG keeps glass out of the
+  content layer. Built with Xcode 26 and run on macOS 26 (Tahoe), this is
   the real system `glassEffect`; on macOS 14/15 LanLink falls back to a
-  translucent-material approximation. A toggle turns glass off entirely.
-- **Appearance**: follow the system, or force Light/Dark.
+  translucent-material approximation.
+- **Appearance and accessibility follow the system**: Light/Dark, Reduce
+  Transparency and Increase Contrast come from System Settings (there is
+  no in-app override). With Reduce Transparency or Increase Contrast on,
+  the macOS 14/15 fallback glass turns opaque with a visible edge.
 
 ## Security model
 

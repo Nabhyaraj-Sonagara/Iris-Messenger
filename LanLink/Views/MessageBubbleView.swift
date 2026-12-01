@@ -223,13 +223,16 @@ struct MessageBubbleView: View {
 
     // MARK: - Bubble chrome
 
-    /// Sent = the user's theme gradient; received = Liquid Glass.
+    /// Sent = the user's theme gradient; received = a solid fill. Bubbles are
+    /// content, and the HIG keeps Liquid Glass out of the content layer.
     @ViewBuilder
     private func chrome<V: View>(@ViewBuilder _ inner: () -> V) -> some View {
         if message.isFromMe {
             inner().background(theme.bubbleTheme.gradient, in: bubbleShape)
         } else {
-            inner().liquidGlass(in: bubbleShape, enabled: theme.glassEnabled)
+            inner()
+                .background(Color(nsColor: .controlBackgroundColor), in: bubbleShape)
+                .overlay { bubbleShape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1) }
         }
     }
 

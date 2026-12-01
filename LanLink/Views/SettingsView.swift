@@ -2,7 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The app's Settings window (⌘,) — appearance customization: bubble
-/// colors, chat backgrounds, Liquid Glass surfaces, light/dark override.
+/// colors and chat backgrounds. Light/Dark and transparency follow the
+/// system (Appearance, Reduce Transparency), per Apple's HIG.
 struct SettingsView: View {
     var body: some View {
         TabView {
@@ -22,18 +23,6 @@ private struct AppearanceSettingsView: View {
         @Bindable var theme = theme
 
         Form {
-            Section("Theme") {
-                Picker("Appearance", selection: $theme.appearance) {
-                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-
-                Toggle("Liquid Glass surfaces", isOn: $theme.glassEnabled)
-                Text(glassFootnote)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
             Section("Message Bubbles") {
                 HStack(spacing: 12) {
                     ForEach(BubbleTheme.allCases) { bubble in
@@ -84,11 +73,6 @@ private struct AppearanceSettingsView: View {
         }
     }
 
-    private var glassFootnote: String {
-        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
-            ? "Chrome surfaces use the system Liquid Glass material."
-            : "macOS 26 renders true Liquid Glass; this Mac uses a translucent approximation."
-    }
 }
 
 private struct BubbleSwatch: View {

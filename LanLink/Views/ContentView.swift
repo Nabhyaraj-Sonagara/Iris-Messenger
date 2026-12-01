@@ -34,7 +34,6 @@ struct ContentView: View {
         .animation(.spring(duration: 0.35), value: viewModel.activeNudge)
         .animation(.spring(duration: 0.35), value: viewModel.errorBanner)
         .tint(theme.bubbleTheme.accent)
-        .preferredColorScheme(theme.appearance.colorScheme)
     }
 
     private var banners: some View {
@@ -44,7 +43,7 @@ struct ContentView: View {
                     .font(.callout.weight(.medium))
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .liquidGlass(in: Capsule(), enabled: theme.glassEnabled)
+                    .liquidGlass(in: Capsule())
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
             if let error = viewModel.errorBanner {
@@ -53,7 +52,7 @@ struct ContentView: View {
                     .foregroundStyle(.red)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .liquidGlass(in: Capsule(), enabled: theme.glassEnabled)
+                    .liquidGlass(in: Capsule())
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }

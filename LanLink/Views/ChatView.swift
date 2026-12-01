@@ -171,8 +171,7 @@ struct ChatView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .liquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous),
-                     enabled: theme.glassEnabled)
+        .liquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .padding(.horizontal, 12)
         .padding(.bottom, 10)
     }
@@ -190,7 +189,7 @@ struct ChatView: View {
                         .font(.title3.weight(.medium))
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .liquidGlass(in: Capsule(), enabled: theme.glassEnabled)
+                        .liquidGlass(in: Capsule())
                 }
                 .padding(10)
                 .allowsHitTesting(false)

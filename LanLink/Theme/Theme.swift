@@ -95,23 +95,6 @@ enum ChatBackgroundStyle: String, CaseIterable, Identifiable {
     }
 }
 
-// MARK: - Appearance override
-
-enum AppAppearance: String, CaseIterable, Identifiable {
-    case system, light, dark
-
-    var id: String { rawValue }
-    var label: String { rawValue.capitalized }
-
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: return nil
-        case .light:  return .light
-        case .dark:   return .dark
-        }
-    }
-}
-
 // MARK: - Theme manager
 
 /// User-customizable appearance, persisted to UserDefaults and injected
@@ -123,8 +106,6 @@ final class ThemeManager {
     private enum Keys {
         static let bubble      = "theme.bubble"
         static let background  = "theme.background"
-        static let appearance  = "theme.appearance"
-        static let glass       = "theme.glassEnabled"
         static let dim         = "theme.backgroundDim"
         static let customImage = "theme.customBackgroundFile"
     }
@@ -136,14 +117,6 @@ final class ThemeManager {
     }
     var background: ChatBackgroundStyle {
         didSet { defaults.set(background.rawValue, forKey: Keys.background) }
-    }
-    var appearance: AppAppearance {
-        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
-    }
-    /// Glass surfaces on chrome (input bar, received bubbles, banners).
-    /// Off = flat system bar fills, for users who want maximum contrast.
-    var glassEnabled: Bool {
-        didSet { defaults.set(glassEnabled, forKey: Keys.glass) }
     }
     /// 0…0.6 dark scrim over non-plain backgrounds, for text readability.
     var backgroundDim: Double {
@@ -157,9 +130,6 @@ final class ThemeManager {
     init() {
         bubbleTheme = BubbleTheme(rawValue: defaults.string(forKey: Keys.bubble) ?? "") ?? .classic
         background = ChatBackgroundStyle(rawValue: defaults.string(forKey: Keys.background) ?? "") ?? .plain
-        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
-        glassEnabled = defaults.object(forKey: Keys.glass) == nil
-            ? true : defaults.bool(forKey: Keys.glass)
         backgroundDim = defaults.object(forKey: Keys.dim) == nil
             ? 0.15 : defaults.double(forKey: Keys.dim)
         customBackgroundFile = defaults.string(forKey: Keys.customImage)
@@ -201,22 +171,20 @@ final class ThemeManager {
 // MARK: - Liquid Glass surface
 
 extension View {
-    /// LanLink's glass surface. On macOS 26+ this is the system's real
-    /// Liquid Glass (`glassEffect`); earlier systems get a hand-built
-    /// approximation — translucent material plus a specular edge highlight.
-    /// `enabled: false` (user preference) falls back to a flat bar fill.
-    @ViewBuilder
-    func liquidGlass(in shape: some InsettableShape, enabled: Bool = true) -> some View {
-        if enabled {
-            modifier(LiquidGlassModifier(shape: shape))
-        } else {
-            background(.bar, in: shape)
-        }
+    /// LanLink's glass surface, for chrome only (never message content).
+    /// On macOS 26+ this is the system's real Liquid Glass (`glassEffect`),
+    /// which handles Reduce Transparency and Increase Contrast itself;
+    /// earlier systems get a hand-built approximation that honors them too.
+    func liquidGlass(in shape: some InsettableShape) -> some View {
+        modifier(LiquidGlassModifier(shape: shape))
     }
 }
 
 private struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
+
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2) // glassEffect needs the macOS 26 SDK (Xcode 26+)
@@ -230,7 +198,19 @@ private struct LiquidGlassModifier<S: InsettableShape>: ViewModifier {
 #endif
     }
 
+    @ViewBuilder
     private func legacy(_ content: Content) -> some View {
+        if reduceTransparency || contrast == .increased {
+            // Opaque fill with a visible edge, as the system glass does.
+            content
+                .background(Color(nsColor: .windowBackgroundColor), in: shape)
+                .overlay { shape.strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1) }
+        } else {
+            translucent(content)
+        }
+    }
+
+    private func translucent(_ content: Content) -> some View {
         content
             .background(.ultraThinMaterial, in: shape)
             .overlay {
