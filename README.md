@@ -16,7 +16,7 @@ needed.
 Paste this into Terminal:
 
 ```bash
-curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | bash
 ```
 
 It downloads the latest build, checks its SHA-256 checksum, quits Iris
@@ -26,7 +26,7 @@ installed, e.g. `Installed Iris 2.0.0 (build 4)`. To install a tagged
 release instead of the latest build, set `IRIS_TAG`:
 
 ```bash
-curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | IRIS_TAG=v2.0.0 bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/install.sh | IRIS_TAG=v2.0.0 bash
 ```
 
 ### By hand
