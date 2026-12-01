@@ -84,7 +84,7 @@ struct UnreadBadge: View {
                 .foregroundStyle(Palette.onAccent)
                 .padding(.horizontal, 6)
                 .frame(minWidth: 18, minHeight: 18)
-                .background(Color.accentColor, in: Capsule())
+                .background(.tint, in: Capsule())
                 .accessibilityLabel("\(count) unread")
         }
     }
@@ -246,9 +246,9 @@ struct IconButtonStyle: ButtonStyle {
 
         private var fill: AnyShapeStyle {
             switch variant {
-            case .accent: return AnyShapeStyle(Color.accentColor)
+            case .accent: return AnyShapeStyle(.tint)
             case .plain:
-                if isOn { return AnyShapeStyle(Palette.selection) }
+                if isOn { return AnyShapeStyle(.tint.opacity(0.14)) }
                 return hovering && isEnabled ? AnyShapeStyle(Palette.hairline) : AnyShapeStyle(Color.clear)
             }
         }

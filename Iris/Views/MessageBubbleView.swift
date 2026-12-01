@@ -261,18 +261,30 @@ struct MessageBubbleView: View {
 // MARK: - Bubble chrome
 
 extension View {
-    /// The bubble fill for a message: `bubbleSent` with a soft highlight
-    /// and the prism rim for yours, solid `bubbleReceived` for theirs. In
-    /// Increase contrast every bubble gets a 3:1 border.
+    /// The bubble fill for a message: your theme's bubble colour (or the
+    /// spectrum) with a soft highlight and the prism rim for yours, solid
+    /// `bubbleReceived` for theirs. In Increase contrast every bubble gets
+    /// a 3:1 border.
     func bubble(fromMe: Bool, position: BubblePosition = .single) -> some View {
+        modifier(BubbleChrome(fromMe: fromMe, position: position))
+    }
+}
+
+private struct BubbleChrome: ViewModifier {
+    let fromMe: Bool
+    let position: BubblePosition
+
+    @Environment(\.irisStyle) private var style
+
+    func body(content: Content) -> some View {
         let shape = position.shape(fromMe: fromMe)
-        return Group {
+        Group {
             if fromMe {
-                self
+                content
                     .foregroundStyle(Palette.onBubbleSent)
                     .tint(Palette.onBubbleSent)
                     .background {
-                        shape.fill(Palette.bubbleSent)
+                        shape.fill(style.bubble.style)
                             .overlay {
                                 shape.fill(RadialGradient(colors: [.white.opacity(0.16), .clear],
                                                           center: .topLeading, startRadius: 0, endRadius: 160))
@@ -280,7 +292,7 @@ extension View {
                     }
                     .prismRim(shape)
             } else {
-                self
+                content
                     .foregroundStyle(.primary)
                     .background(Palette.bubbleReceived, in: shape)
             }
@@ -366,7 +378,7 @@ struct AttachmentCard: View {
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(state == .failed ? AnyShapeStyle(Palette.danger) : AnyShapeStyle(.tint))
                     .frame(width: 36, height: 36)
-                    .background(Palette.selection, in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
+                    .background(.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: Radius.sm, style: .continuous))
                 VStack(alignment: .leading, spacing: Space.hair) {
                     Text(name).font(.irisHeadline).lineLimit(1).truncationMode(.middle)
                     Text(detail)

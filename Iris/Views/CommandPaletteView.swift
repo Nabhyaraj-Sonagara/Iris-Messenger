@@ -163,7 +163,7 @@ struct CommandPaletteView: View {
         .frame(minHeight: 34)
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(Palette.selection)
+                RoundedRectangle(cornerRadius: Radius.sm, style: .continuous).fill(.tint.opacity(0.14))
             }
         }
     }

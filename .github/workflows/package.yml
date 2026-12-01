@@ -60,7 +60,21 @@ jobs:
             log show --last 2m --style compact --predicate 'process == "Iris" OR eventMessage CONTAINS "Iris"' 2>/dev/null | tail -n 60
             exit 1
           fi
-          echo "Iris is running."
+          echo "Iris is running from /Applications."
+          pkill -x Iris || true
+          sleep 2
+          # And from Downloads: Iris must run from any folder.
+          rm -rf /Applications/Iris.app
+          mkdir -p ~/Downloads
+          cp -R "$app" ~/Downloads/Iris.app
+          open ~/Downloads/Iris.app
+          sleep 15
+          if ! pgrep -x Iris >/dev/null; then
+            echo "::error::Iris did not stay running when opened from Downloads"
+            for f in $(ls -t ~/Library/Logs/DiagnosticReports/Iris* 2>/dev/null | head -1); do head -n 80 "$f"; done
+            exit 1
+          fi
+          echo "Iris is running from Downloads."
           pkill -x Iris || true
           mkdir -p dist
           ditto -c -k --keepParent "$app" dist/Iris.zip

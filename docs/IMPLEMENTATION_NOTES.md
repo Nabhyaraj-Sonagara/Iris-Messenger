@@ -103,6 +103,19 @@ and components kept outside the repository). In code:
   conversation on `surface`. Old wallpaper files in
   `~/Library/Application Support/Iris/Backgrounds` are left in place.
 * Settings › Messages has the Text Size slider (85%–200%).
+* Later, at the author's request, Settings › Appearance came back:
+  themes from the spectrum (`IrisTheme`, `IrisHue`; deep bubble tones
+  keep white text at 5:1 or better), a bubble colour override
+  (`BubbleFill`, including a spectrum gradient), Light/Dark/System,
+  Clear Liquid Glass (`Glass.clear` on macOS 26, an ultra-thin material
+  before) and a see-through window (a behind-window `NSVisualEffectView`
+  under a light surface tint). `IrisStyle` carries them through the
+  environment; `irisTheme(_:)` applies them to each scene.
+* Iris runs from any folder. `AppLocation` reports where it runs from and
+  whether macOS translocated a downloaded copy; Open at login is disabled
+  in that case with an explanation. `install.sh` takes `IRIS_DIR`, and
+  the package workflow launch-tests the app from `/Applications` and
+  from `~/Downloads`.
 
 The icon is built from the design system's three layers in
 `design/icon/icon-layer-*.svg` (a pale field, three spectrum bands, the

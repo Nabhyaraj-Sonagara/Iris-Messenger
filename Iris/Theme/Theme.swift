@@ -218,23 +218,218 @@ extension EnvironmentValues {
     }
 }
 
-/// The person's display choices. macOS has no Dynamic Type, so message
-/// text size is Iris's own setting; light/dark, contrast and transparency
-/// follow the system and have no in-app switch.
+// MARK: - Themes
+
+/// The Iris spectrum as themes. Each hue has a deep tone for bubbles and
+/// accents in light mode (white text holds 5:1 or better on it) and a light
+/// tone for accents in dark mode.
+enum IrisHue: String, CaseIterable, Identifiable, Sendable {
+    case iris, rose, amber, lime, aqua, sky, violet
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .iris: return "Iris"
+        case .rose: return "Rose"
+        case .amber: return "Amber"
+        case .lime: return "Lime"
+        case .aqua: return "Aqua"
+        case .sky: return "Sky"
+        case .violet: return "Violet"
+        }
+    }
+
+    private var tones: (bubbleLight: UInt32, bubbleDark: UInt32, accentDark: UInt32) {
+        switch self {
+        case .iris: return (0x5a3fd6, 0x5b45dc, 0xa896ff)
+        case .rose: return (0xc02f5b, 0xb52d57, 0xff8fa6)
+        case .amber: return (0x9a5800, 0x93570a, 0xffbf5e)
+        case .lime: return (0x3b7a1e, 0x3a731f, 0xa7dd74)
+        case .aqua: return (0x0b7a80, 0x0d7277, 0x62d6da)
+        case .sky: return (0x2d62c8, 0x2f5fc0, 0x8eb2ff)
+        case .violet: return (0x7b45c9, 0x7444c2, 0xb39bff)
+        }
+    }
+
+    /// Fill for your bubbles; white text on it.
+    var bubble: Color {
+        if self == .iris { return Palette.bubbleSent }
+        return token("bubble." + rawValue, light: RGBA(tones.bubbleLight), dark: RGBA(tones.bubbleDark))
+    }
+
+    /// Buttons, badges, links and selection. Iris uses the AccentColor
+    /// asset, so it follows the person's own accent in System Settings.
+    var accent: Color {
+        if self == .iris { return .accentColor }
+        return token("accent." + rawValue, light: RGBA(tones.bubbleLight), dark: RGBA(tones.accentDark))
+    }
+}
+
+/// A theme: one hue of the spectrum, or the whole spectrum.
+enum IrisTheme: String, CaseIterable, Identifiable, Sendable {
+    case iris, rose, amber, lime, aqua, sky, violet, spectrum
+
+    var id: String { rawValue }
+
+    var hue: IrisHue? { IrisHue(rawValue: rawValue) }
+    var label: String { hue?.label ?? "Spectrum" }
+
+    /// Spectrum keeps the iris accent and runs the rainbow through your bubbles.
+    var accent: Color { (hue ?? .iris).accent }
+    var bubble: BubbleFill { hue.map { .solid($0) } ?? .spectrum }
+}
+
+/// What your bubbles are filled with.
+enum BubbleFill: Hashable, Sendable {
+    case solid(IrisHue)
+    /// The spectrum's deep tones, rose to aqua, behind white text.
+    case spectrum
+
+    static let spectrumColors: [Color] = [IrisHue.rose.bubble, IrisHue.violet.bubble,
+                                          IrisHue.sky.bubble, IrisHue.aqua.bubble]
+
+    var storageKey: String {
+        switch self {
+        case .solid(let hue): return hue.rawValue
+        case .spectrum: return "spectrum"
+        }
+    }
+
+    init?(storageKey: String) {
+        if storageKey == "spectrum" { self = .spectrum; return }
+        guard let hue = IrisHue(rawValue: storageKey) else { return nil }
+        self = .solid(hue)
+    }
+
+    var label: String {
+        switch self {
+        case .solid(let hue): return hue.label
+        case .spectrum: return "Spectrum"
+        }
+    }
+
+    var style: AnyShapeStyle {
+        switch self {
+        case .solid(let hue): return AnyShapeStyle(hue.bubble)
+        case .spectrum:
+            return AnyShapeStyle(LinearGradient(colors: Self.spectrumColors,
+                                                startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+    }
+
+    static let allChoices: [BubbleFill] = IrisHue.allCases.map { .solid($0) } + [.spectrum]
+}
+
+/// Light, dark, or whatever the Mac is set to.
+enum AppAppearance: String, CaseIterable, Identifiable, Sendable {
+    case system, light, dark
+
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+/// How see-through the Liquid Glass is.
+enum GlassClarity: String, CaseIterable, Identifiable, Sendable {
+    /// The standard frosted glass.
+    case regular
+    /// Apple's clear glass: far more transparent, for a lighter look.
+    case clear
+
+    var id: String { rawValue }
+    var label: String { rawValue.capitalized }
+}
+
+/// Everything the views need from the person's choices, in one value.
+struct IrisStyle: Equatable, Sendable {
+    var accent: Color = .accentColor
+    var bubble: BubbleFill = .solid(.iris)
+    var glass: GlassClarity = .regular
+    /// The conversation shows the desktop through a blur instead of solid surface.
+    var seeThrough = false
+}
+
+private struct IrisStyleKey: EnvironmentKey {
+    static let defaultValue = IrisStyle()
+}
+
+extension EnvironmentValues {
+    var irisStyle: IrisStyle {
+        get { self[IrisStyleKey.self] }
+        set { self[IrisStyleKey.self] = newValue }
+    }
+}
+
+/// The person's display choices, saved in UserDefaults: theme, bubble
+/// colour, appearance, glass clarity, see-through window and message
+/// text size (macOS has no Dynamic Type, so that one is Iris's own).
 @MainActor
 @Observable
 final class ThemeManager {
     static let textScaleRange = 0.85...2.0
-    private static let textScaleKey = "messages.textScale"
     private static let steps: [Double] = [0.85, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0]
 
+    private enum Keys {
+        static let textScale = "messages.textScale"
+        static let theme = "theme.preset"
+        static let bubble = "theme.bubble"
+        static let appearance = "theme.appearance"
+        static let glass = "theme.glass"
+        static let seeThrough = "theme.seeThrough"
+    }
+
+    private let defaults = UserDefaults.standard
+
     var textScale: Double {
-        didSet { UserDefaults.standard.set(textScale, forKey: Self.textScaleKey) }
+        didSet { defaults.set(textScale, forKey: Keys.textScale) }
+    }
+    var theme: IrisTheme {
+        didSet { defaults.set(theme.rawValue, forKey: Keys.theme) }
+    }
+    /// Nil follows the theme.
+    var bubbleOverride: BubbleFill? {
+        didSet { defaults.set(bubbleOverride?.storageKey, forKey: Keys.bubble) }
+    }
+    var appearance: AppAppearance {
+        didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
+    }
+    var glass: GlassClarity {
+        didSet { defaults.set(glass.rawValue, forKey: Keys.glass) }
+    }
+    var seeThrough: Bool {
+        didSet { defaults.set(seeThrough, forKey: Keys.seeThrough) }
     }
 
     init() {
-        let saved = UserDefaults.standard.double(forKey: Self.textScaleKey)
+        let saved = defaults.double(forKey: Keys.textScale)
         textScale = saved == 0 ? 1 : min(max(saved, Self.textScaleRange.lowerBound), Self.textScaleRange.upperBound)
+        theme = IrisTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .iris
+        bubbleOverride = defaults.string(forKey: Keys.bubble).flatMap(BubbleFill.init(storageKey:))
+        appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
+        glass = GlassClarity(rawValue: defaults.string(forKey: Keys.glass) ?? "") ?? .regular
+        seeThrough = defaults.bool(forKey: Keys.seeThrough)
+    }
+
+    var bubble: BubbleFill { bubbleOverride ?? theme.bubble }
+
+    var style: IrisStyle {
+        IrisStyle(accent: theme.accent, bubble: bubble, glass: glass, seeThrough: seeThrough)
+    }
+
+    func resetAppearance() {
+        theme = .iris
+        bubbleOverride = nil
+        appearance = .system
+        glass = .regular
+        seeThrough = false
     }
 
     var canGrow: Bool { textScale < Self.textScaleRange.upperBound - 0.001 }
@@ -243,6 +438,19 @@ final class ThemeManager {
     func bigger() { textScale = Self.steps.first { $0 > textScale + 0.001 } ?? Self.textScaleRange.upperBound }
     func smaller() { textScale = Self.steps.last { $0 < textScale - 0.001 } ?? Self.textScaleRange.lowerBound }
     func resetTextSize() { textScale = 1 }
+}
+
+extension View {
+    /// Applies the person's theme to a window's content: accent, bubbles,
+    /// glass, appearance and text size.
+    @MainActor
+    func irisTheme(_ theme: ThemeManager) -> some View {
+        self
+            .environment(\.irisStyle, theme.style)
+            .environment(\.messageTextScale, theme.textScale)
+            .tint(theme.style.accent)
+            .preferredColorScheme(theme.appearance.colorScheme)
+    }
 }
 
 // MARK: - Liquid Glass
@@ -269,17 +477,31 @@ private struct GlassSurface<S: Shape>: ViewModifier {
     let interactive: Bool
 
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.irisStyle) private var style
 
     func body(content: Content) -> some View {
 #if compiler(>=6.2) // glassEffect needs the macOS 26 SDK (Xcode 26+)
         if #available(macOS 26.0, *) {
-            content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
+            content.glassEffect(glass, in: shape)
         } else {
             fallback(content)
         }
 #else
         fallback(content)
 #endif
+    }
+
+#if compiler(>=6.2)
+    @available(macOS 26.0, *)
+    private var glass: Glass {
+        let base: Glass = style.glass == .clear ? .clear : .regular
+        return interactive ? base.interactive() : base
+    }
+#endif
+
+    private var material: Material {
+        if style.glass == .clear { return .ultraThinMaterial }
+        return weight == .strong ? .thickMaterial : .regularMaterial
     }
 
     @ViewBuilder
@@ -290,7 +512,7 @@ private struct GlassSurface<S: Shape>: ViewModifier {
                 .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
         } else {
             content
-                .background(weight == .strong ? .thickMaterial : .regularMaterial, in: shape)
+                .background(material, in: shape)
                 .overlay { shape.stroke(Palette.glassStroke, lineWidth: 1) }
                 .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 8)
@@ -333,17 +555,9 @@ extension View {
     }
 
     /// The conversation's `surface` continues under the floating sidebar.
-    @ViewBuilder
+    /// With See-Through Window on, the desktop shows through a blur instead.
     func surfaceBackground() -> some View {
-#if compiler(>=6.2)
-        if #available(macOS 26.0, *) {
-            background { Palette.surface.backgroundExtensionEffect().ignoresSafeArea() }
-        } else {
-            background { Palette.surface.ignoresSafeArea() }
-        }
-#else
-        background { Palette.surface.ignoresSafeArea() }
-#endif
+        background { SurfaceBackground().ignoresSafeArea() }
     }
 
     /// A secondary button: glass on macOS 26, bordered before.
@@ -364,6 +578,53 @@ extension View {
     func plainAccentButtonStyle() -> some View {
         buttonStyle(.borderless).foregroundStyle(.tint)
     }
+}
+
+private struct SurfaceBackground: View {
+    @Environment(\.irisStyle) private var style
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        extended(base)
+    }
+
+    @ViewBuilder
+    private var base: some View {
+        if style.seeThrough && !reduceTransparency {
+            ZStack {
+                BehindWindowBlur()
+                Palette.surface.opacity(style.glass == .clear ? 0.18 : 0.42)
+            }
+        } else {
+            Palette.surface
+        }
+    }
+
+    @ViewBuilder
+    private func extended(_ view: some View) -> some View {
+#if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            view.backgroundExtensionEffect()
+        } else {
+            view
+        }
+#else
+        view
+#endif
+    }
+}
+
+/// The desktop behind the window, blurred.
+private struct BehindWindowBlur: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.blendingMode = .behindWindow
+        view.material = .underWindowBackground
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 // MARK: - Prism

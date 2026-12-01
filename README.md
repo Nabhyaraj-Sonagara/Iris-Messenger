@@ -29,15 +29,28 @@ release instead of the latest build, set `IRIS_TAG`:
 curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | IRIS_TAG=v2.0.0 bash
 ```
 
+To keep Iris somewhere other than Applications, set `IRIS_DIR`. Iris
+runs from any folder, Downloads included:
+
+```bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | IRIS_DIR=~/Downloads bash
+```
+
 ### By hand
 
 1. Download `Iris.zip` from the
    [nightly release](https://github.com/Nabhyaraj-Sonagara/LANLink/releases/tag/nightly).
-2. Unzip it and drag **Iris** to Applications.
+2. Unzip it. Iris runs from wherever it is: leave it in Downloads or
+   drag it to Applications.
 3. Open it. The build is signed but not notarized by Apple, so the first
    time macOS says it can't check it. On macOS 15 or later, open
    **System Settings › Privacy & Security**, scroll down and click
    **Open Anyway**. On macOS 14, right-click Iris and choose **Open**.
+
+If you open Iris straight from a browser download, macOS runs a
+temporary copy of it. Messaging works; to use **Open at login**, move
+Iris with Finder to any folder and open it from there (Settings ›
+General shows where Iris is running from).
 
 ### First launch
 
@@ -91,6 +104,11 @@ with its first 30 lines.
 - Messages wait in an outbox for up to 7 days and are sent as soon as the
   other Mac is reachable. Under your last message you'll see Sending…,
   Sent or Delivered (saved on their Mac).
+- **Settings › Appearance**: a theme from the Iris spectrum (Iris,
+  Rose, Amber, Lime, Aqua, Sky, Violet or Spectrum), your bubble colour,
+  Light/Dark/System, **Clear** Liquid Glass for a far more transparent
+  look, and **See-through window** to let the desktop show through the
+  conversation.
 - **View › Text Size** (⌘+, ⌘−, ⌘0) or **Settings › Messages** sets the
   message text size, 85% to 200%.
 
@@ -130,10 +148,11 @@ spectrum, the path a message travels. The conversation fills the window
 on a solid surface; glass is only the frame floating over it (the
 sidebar, the toolbar group, the composer, notices). The spectrum appears
 in four places: the rim of your own messages, the composer in Whisper
-Mode, the file-transfer bar, and the mark. The accent is iris violet;
-if you choose your own accent colour in System Settings, Iris follows it.
-Light and dark, Increase contrast and Reduce transparency all follow
-System Settings. Display type is Cormorant Garamond (SIL Open Font
+Mode, the file-transfer bar, and the mark. The default accent is iris violet
+(following your own accent colour if you set one in System Settings);
+Settings › Appearance offers the other spectrum themes, bubble colours,
+clear glass and a see-through window. Increase contrast and Reduce
+transparency always follow System Settings. Display type is Cormorant Garamond (SIL Open Font
 License, bundled); everything else is SF Pro.
 
 ## Security model

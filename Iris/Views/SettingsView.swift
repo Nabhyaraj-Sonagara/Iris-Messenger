@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// Settings (⌘,): General and Messages. Light and dark, contrast and
-/// transparency follow System Settings; Iris has no switches of its own
-/// for them.
+/// Settings (⌘,): General, Appearance and Messages. Increase contrast and
+/// Reduce transparency always follow System Settings.
 struct SettingsView: View {
     var body: some View {
         TabView {
             GeneralSettingsView()
                 .tabItem { Label("General", systemImage: "gearshape") }
+            AppearanceSettingsView()
+                .tabItem { Label("Appearance", systemImage: "paintpalette") }
             MessagesSettingsView()
                 .tabItem { Label("Messages", systemImage: "text.bubble") }
         }
@@ -43,13 +44,31 @@ private struct GeneralSettingsView: View {
                 .padding(.vertical, Space.s1)
             }
             Section {
+                LabeledContent("Running from") {
+                    HStack(spacing: Space.s2) {
+                        Text(AppLocation.folderName)
+                        Button("Show in Finder") { AppLocation.revealInFinder() }
+                            .plainAccentButtonStyle()
+                    }
+                }
                 Toggle("Open at login", isOn: Binding(get: { loginItem.isEnabled },
                                                       set: { loginItem.setEnabled($0) }))
+                    .disabled(AppLocation.isTranslocated)
                 if loginItem.requiresApproval {
                     Button("Allow in System Settings…") { loginItem.openSystemSettings() }
                 }
                 if let error = loginItem.errorText {
                     Text(error).font(.irisCaption).foregroundStyle(Palette.danger)
+                }
+            } footer: {
+                if AppLocation.isTranslocated {
+                    Text("Iris was opened straight from a download, so macOS is running a temporary copy. Everything works, but to open at login, move Iris with Finder to any folder you like (Downloads is fine) and open it from there.")
+                        .font(.irisCaption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Iris runs from any folder. Keep it where it is, so Open at login can find it.")
+                        .font(.irisCaption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Section {
@@ -69,6 +88,182 @@ private struct GeneralSettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { loginItem.refresh() }
+    }
+}
+
+/// Theme, bubble colour, light or dark, and how clear the glass is.
+private struct AppearanceSettingsView: View {
+    @Environment(ThemeManager.self) private var theme
+
+    var body: some View {
+        @Bindable var theme = theme
+
+        Form {
+            Section("Theme") {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.s3), count: 4),
+                          spacing: Space.s3) {
+                    ForEach(IrisTheme.allCases) { option in
+                        ThemeSwatch(option: option, isSelected: theme.theme == option) {
+                            theme.theme = option
+                        }
+                    }
+                }
+                .padding(.vertical, Space.s1)
+            }
+
+            Section {
+                LabeledContent("Your bubbles") {
+                    HStack(spacing: Space.s2) {
+                        BubbleDot(fill: theme.theme.bubble, isSelected: theme.bubbleOverride == nil,
+                                  help: "Match theme") {
+                            theme.bubbleOverride = nil
+                        }
+                        Rectangle().fill(Palette.hairline).frame(width: 1, height: 18)
+                        ForEach(BubbleFill.allChoices, id: \.self) { fill in
+                            BubbleDot(fill: fill, isSelected: theme.bubbleOverride == fill, help: fill.label) {
+                                theme.bubbleOverride = fill
+                            }
+                        }
+                    }
+                }
+                Picker("Appearance", selection: $theme.appearance) {
+                    ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            } footer: {
+                Text(theme.bubbleOverride == nil ? "Bubbles match the theme." : "Bubbles: \(theme.bubble.label).")
+                    .font(.irisCaption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker("Liquid Glass", selection: $theme.glass) {
+                    ForEach(GlassClarity.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("See-through window", isOn: $theme.seeThrough)
+            } footer: {
+                Text(glassFootnote)
+                    .font(.irisCaption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Preview") {
+                AppearancePreview()
+            }
+
+            HStack {
+                Spacer()
+                Button("Restore Defaults") { theme.resetAppearance() }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private var glassFootnote: String {
+        let clear = "Clear glass is far more transparent. See-through window lets the desktop show through the conversation."
+        return ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
+            ? clear + " Reduce transparency in System Settings › Accessibility overrides both."
+            : clear + " Liquid Glass needs macOS 26; this Mac uses a translucent material instead."
+    }
+}
+
+/// A theme: its colour, a sample bubble and its name.
+private struct ThemeSwatch: View {
+    let option: IrisTheme
+    let isSelected: Bool
+    let action: () -> Void
+
+    private let shape = RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: Space.s1) {
+                ZStack(alignment: .bottomTrailing) {
+                    shape.fill(Palette.surface)
+                    Capsule()
+                        .fill(option.bubble.style)
+                        .frame(width: 34, height: 14)
+                        .padding(Space.s2)
+                }
+                .frame(height: 44)
+                .overlay {
+                    shape.stroke(isSelected ? AnyShapeStyle(option.accent) : AnyShapeStyle(Palette.hairline),
+                                 lineWidth: isSelected ? 2 : 1)
+                }
+                Text(option.label)
+                    .font(.irisCaption)
+                    .foregroundStyle(isSelected ? .primary : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(option.label) theme")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// One bubble colour choice.
+private struct BubbleDot: View {
+    let fill: BubbleFill
+    let isSelected: Bool
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Circle()
+                .fill(fill.style)
+                .frame(width: 20, height: 20)
+                .overlay {
+                    if isSelected { Circle().fill(.white).frame(width: 7, height: 7) }
+                }
+                .overlay { Circle().stroke(Palette.hairline, lineWidth: 1) }
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A few bubbles on the conversation surface, with a glass capsule over them.
+private struct AppearancePreview: View {
+    var body: some View {
+        VStack(spacing: Space.hair) {
+            row("Are you still in the studio?", fromMe: false, position: .first)
+            row("Need the cut from this morning.", fromMe: false, position: .last)
+            row("Sending it over now.", fromMe: true, position: .first).padding(.top, Space.s3)
+            row("It's about 40 MB.", fromMe: true, position: .last)
+            HStack(spacing: Space.s1) {
+                Image(systemName: "paperclip").foregroundStyle(.secondary).frame(width: 30, height: 30)
+                Text("Message").font(.irisCallout).foregroundStyle(Palette.inkFaint)
+                Spacer()
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Palette.onAccent)
+                    .frame(width: 30, height: 30)
+                    .background(.tint, in: Circle())
+            }
+            .padding(3)
+            .glassSurface(in: Capsule(), weight: .strong)
+            .padding(.top, Space.s3)
+        }
+        .padding(Space.s3)
+        .surfaceBackground()
+        .clipShape(RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
+    }
+
+    private func row(_ text: String, fromMe: Bool, position: BubblePosition) -> some View {
+        HStack {
+            if fromMe { Spacer(minLength: 40) }
+            Text(text)
+                .font(.irisBody(scale: 1))
+                .padding(.horizontal, Space.s3)
+                .padding(.vertical, Space.s2)
+                .bubble(fromMe: fromMe, position: position)
+            if !fromMe { Spacer(minLength: 40) }
+        }
     }
 }
 

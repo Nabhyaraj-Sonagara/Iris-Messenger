@@ -2,6 +2,8 @@
 # Installs (or updates) Iris from GitHub Releases. No Xcode needed:
 #   curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
 # Set IRIS_TAG to install another release, e.g. IRIS_TAG=v2.0.0.
+# Set IRIS_DIR to install somewhere other than Applications, e.g.
+# IRIS_DIR=~/Downloads. Iris runs from any folder.
 set -euo pipefail
 
 REPO="Nabhyaraj-Sonagara/LANLink"
@@ -27,12 +29,19 @@ fi
 ditto -x -k "$tmp/Iris.zip" "$tmp/unzipped"
 [ -d "$tmp/unzipped/Iris.app" ] || fail "the download didn't contain Iris.app."
 
-dest="/Applications"
-if [ ! -w "$dest" ]; then
-  dest="$HOME/Applications"
-  mkdir -p "$dest"
+if [ -n "${IRIS_DIR:-}" ]; then
+  dest="${IRIS_DIR/#\~/$HOME}"
+  mkdir -p "$dest" || fail "can't create $dest"
+  [ -w "$dest" ] || fail "can't write to $dest"
+else
+  dest="/Applications"
+  if [ ! -w "$dest" ]; then
+    dest="$HOME/Applications"
+    mkdir -p "$dest"
+  fi
 fi
 
+# Remove an existing copy in that folder, and quit any running Iris.
 if pgrep -xq Iris; then
   echo "Quitting the running Iris…"
   osascript -e 'tell application "Iris" to quit' >/dev/null 2>&1 || true

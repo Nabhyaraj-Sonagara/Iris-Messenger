@@ -234,7 +234,7 @@ struct ChatView: View {
     private var dropOverlay: some View {
         if isDropTargeted {
             ZStack {
-                Rectangle().fill(Color.accentColor.opacity(0.06))
+                Rectangle().fill(.tint.opacity(0.06))
                 NoticeCapsule(systemImage: "arrow.down.doc", text: "Drop to send to \(title)")
             }
             .ignoresSafeArea()

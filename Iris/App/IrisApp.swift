@@ -23,6 +23,7 @@ struct IrisApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(app: app)
+                .irisTheme(theme)
                 .environment(theme)
                 .environment(updater)
                 .frame(minWidth: 720, minHeight: 460)
@@ -75,12 +76,14 @@ struct IrisApp: App {
 
         Settings {
             SettingsView()
+                .irisTheme(theme)
                 .environment(theme)
                 .environment(updater)
         }
 
         MenuBarExtra {
             MenuBarContentView(app: app)
+                .irisTheme(theme)
         } label: {
             Image(systemName: app.services?.viewModel.activeNudge == nil
                   ? "bubble.left.and.bubble.right" : "hand.wave")

@@ -33,7 +33,6 @@ struct ContentView: View {
             }
             .surfaceBackground()
         }
-        .environment(\.messageTextScale, theme.textScale)
         .overlay(alignment: .top) { toasts }
         .overlay {
             if viewModel.paletteVisible {
