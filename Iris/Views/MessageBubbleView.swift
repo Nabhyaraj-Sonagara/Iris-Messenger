@@ -262,7 +262,7 @@ struct MessageBubbleView: View {
 
 extension View {
     /// The bubble fill for a message: your theme's bubble colour (or the
-    /// spectrum) with a soft highlight and the prism rim for yours, solid
+    /// spectrum) with a soft highlight for yours, solid
     /// `bubbleReceived` for theirs. In Increase contrast every bubble gets
     /// a 3:1 border.
     func bubble(fromMe: Bool, position: BubblePosition = .single) -> some View {
@@ -290,11 +290,13 @@ private struct BubbleChrome: ViewModifier {
                                                           center: .topLeading, startRadius: 0, endRadius: 160))
                             }
                     }
-                    .prismRim(shape)
             } else {
                 content
                     .foregroundStyle(.primary)
-                    .background(Palette.bubbleReceived, in: shape)
+                    .background {
+                        shape.fill(Palette.bubbleReceived)
+                            .overlay { shape.fill(style.tint.opacity(0.08)) }
+                    }
             }
         }
         .overlay { shape.stroke(Palette.bubbleBorder, lineWidth: 1).allowsHitTesting(false) }

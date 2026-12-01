@@ -278,9 +278,11 @@ enum IrisTheme: String, CaseIterable, Identifiable, Sendable {
     /// Spectrum keeps the iris accent and runs the rainbow through your bubbles.
     var accent: Color { (hue ?? .iris).accent }
     var bubble: BubbleFill { hue.map { .solid($0) } ?? .spectrum }
+    /// Spectrum tints its glass violet, where the arc closes.
+    var tint: Color { (hue ?? .violet).bubble }
 }
 
-/// What your bubbles are filled with.
+/// What your bubbles are filled with: the theme's colour, or the spectrum.
 enum BubbleFill: Hashable, Sendable {
     case solid(IrisHue)
     /// The spectrum's deep tones, rose to aqua, behind white text.
@@ -352,6 +354,8 @@ enum GlassClarity: String, CaseIterable, Identifiable, Sendable {
 struct IrisStyle: Equatable, Sendable {
     var accent: Color = .accentColor
     var bubble: BubbleFill = .solid(.iris)
+    /// The theme's colour in the glass and the faint wash over the window.
+    var tint: Color = IrisHue.iris.bubble
     var glass: GlassClarity = .regular
     /// The conversation shows the desktop through a blur instead of solid surface.
     var seeThrough = false
@@ -380,7 +384,6 @@ final class ThemeManager {
     private enum Keys {
         static let textScale = "messages.textScale"
         static let theme = "theme.preset"
-        static let bubble = "theme.bubble"
         static let appearance = "theme.appearance"
         static let glass = "theme.glass"
         static let seeThrough = "theme.seeThrough"
@@ -393,10 +396,6 @@ final class ThemeManager {
     }
     var theme: IrisTheme {
         didSet { defaults.set(theme.rawValue, forKey: Keys.theme) }
-    }
-    /// Nil follows the theme.
-    var bubbleOverride: BubbleFill? {
-        didSet { defaults.set(bubbleOverride?.storageKey, forKey: Keys.bubble) }
     }
     var appearance: AppAppearance {
         didSet { defaults.set(appearance.rawValue, forKey: Keys.appearance) }
@@ -412,21 +411,18 @@ final class ThemeManager {
         let saved = defaults.double(forKey: Keys.textScale)
         textScale = saved == 0 ? 1 : min(max(saved, Self.textScaleRange.lowerBound), Self.textScaleRange.upperBound)
         theme = IrisTheme(rawValue: defaults.string(forKey: Keys.theme) ?? "") ?? .iris
-        bubbleOverride = defaults.string(forKey: Keys.bubble).flatMap(BubbleFill.init(storageKey:))
         appearance = AppAppearance(rawValue: defaults.string(forKey: Keys.appearance) ?? "") ?? .system
         glass = GlassClarity(rawValue: defaults.string(forKey: Keys.glass) ?? "") ?? .regular
         seeThrough = defaults.bool(forKey: Keys.seeThrough)
     }
 
-    var bubble: BubbleFill { bubbleOverride ?? theme.bubble }
-
+    /// The theme applies everywhere: accent, bubbles, glass, the window.
     var style: IrisStyle {
-        IrisStyle(accent: theme.accent, bubble: bubble, glass: glass, seeThrough: seeThrough)
+        IrisStyle(accent: theme.accent, bubble: theme.bubble, tint: theme.tint, glass: glass, seeThrough: seeThrough)
     }
 
     func resetAppearance() {
         theme = .iris
-        bubbleOverride = nil
         appearance = .system
         glass = .regular
         seeThrough = false
@@ -480,22 +476,33 @@ private struct GlassSurface<S: Shape>: ViewModifier {
     @Environment(\.irisStyle) private var style
 
     func body(content: Content) -> some View {
+        Group {
 #if compiler(>=6.2) // glassEffect needs the macOS 26 SDK (Xcode 26+)
-        if #available(macOS 26.0, *) {
-            content.glassEffect(glass, in: shape)
-        } else {
-            fallback(content)
-        }
+            if #available(macOS 26.0, *) {
+                content.glassEffect(glass, in: shape)
+            } else {
+                fallback(content)
+            }
 #else
-        fallback(content)
+            fallback(content)
 #endif
+        }
+        .overlay {
+            if style.glass == .clear && !reduceTransparency {
+                ChromeSheen(shape: shape)
+            }
+        }
     }
+
+    /// Clear glass is less tinted, so it reads as polished rather than frosted.
+    private var tintAmount: Double { style.glass == .clear ? 0.18 : 0.32 }
 
 #if compiler(>=6.2)
     @available(macOS 26.0, *)
     private var glass: Glass {
         let base: Glass = style.glass == .clear ? .clear : .regular
-        return interactive ? base.interactive() : base
+        let tinted = base.tint(style.tint.opacity(tintAmount))
+        return interactive ? tinted.interactive() : tinted
     }
 #endif
 
@@ -508,15 +515,54 @@ private struct GlassSurface<S: Shape>: ViewModifier {
     private func fallback(_ content: Content) -> some View {
         if reduceTransparency {
             content
-                .background(Palette.surfaceSunken, in: shape)
+                .background {
+                    shape.fill(Palette.surfaceSunken).overlay { shape.fill(style.tint.opacity(0.08)) }
+                }
                 .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
         } else {
             content
-                .background(material, in: shape)
+                .background {
+                    shape.fill(material).overlay { shape.fill(style.tint.opacity(tintAmount * 0.6)) }
+                }
                 .overlay { shape.stroke(Palette.glassStroke, lineWidth: 1) }
                 .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 8)
         }
+    }
+}
+
+/// Polished chrome over clear glass: a bright band of reflected sky
+/// across the top, a dark horizon line below the middle, a soft bounce of
+/// light from the bottom, and a bright bevelled rim catching light at the
+/// top-left and bottom-right corners.
+private struct ChromeSheen<S: Shape>: View {
+    let shape: S
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let dark = colorScheme == .dark
+        ZStack {
+            shape.fill(LinearGradient(stops: [
+                .init(color: .white.opacity(dark ? 0.34 : 0.55), location: 0),
+                .init(color: .white.opacity(dark ? 0.10 : 0.18), location: 0.38),
+                .init(color: .black.opacity(dark ? 0.22 : 0.10), location: 0.52),
+                .init(color: .clear, location: 0.68),
+                .init(color: .white.opacity(dark ? 0.12 : 0.22), location: 1)
+            ], startPoint: .top, endPoint: .bottom))
+            .blendMode(.overlay)
+            shape.stroke(AngularGradient(stops: [
+                .init(color: .white.opacity(0.95), location: 0.0),
+                .init(color: .white.opacity(0.15), location: 0.18),
+                .init(color: .black.opacity(0.25), location: 0.32),
+                .init(color: .white.opacity(0.80), location: 0.5),
+                .init(color: .white.opacity(0.15), location: 0.68),
+                .init(color: .black.opacity(0.25), location: 0.82),
+                .init(color: .white.opacity(0.95), location: 1.0)
+            ], center: .center, angle: .degrees(-135)), lineWidth: 2)
+            .clipShape(shape)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -594,9 +640,11 @@ private struct SurfaceBackground: View {
             ZStack {
                 BehindWindowBlur()
                 Palette.surface.opacity(style.glass == .clear ? 0.18 : 0.42)
+                style.tint.opacity(0.10)
             }
         } else {
             Palette.surface
+                .overlay { style.tint.opacity(0.05) }
         }
     }
 

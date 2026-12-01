@@ -99,7 +99,7 @@ private struct AppearanceSettingsView: View {
         @Bindable var theme = theme
 
         Form {
-            Section("Theme") {
+            Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.s3), count: 4),
                           spacing: Space.s3) {
                     ForEach(IrisTheme.allCases) { option in
@@ -109,31 +109,19 @@ private struct AppearanceSettingsView: View {
                     }
                 }
                 .padding(.vertical, Space.s1)
+            } header: {
+                Text("Theme")
+            } footer: {
+                Text("The theme colours everything: your bubbles, buttons and selection, the glass, and a faint wash over the window.")
+                    .font(.irisCaption)
+                    .foregroundStyle(.secondary)
             }
 
             Section {
-                LabeledContent("Your bubbles") {
-                    HStack(spacing: Space.s2) {
-                        BubbleDot(fill: theme.theme.bubble, isSelected: theme.bubbleOverride == nil,
-                                  help: "Match theme") {
-                            theme.bubbleOverride = nil
-                        }
-                        Rectangle().fill(Palette.hairline).frame(width: 1, height: 18)
-                        ForEach(BubbleFill.allChoices, id: \.self) { fill in
-                            BubbleDot(fill: fill, isSelected: theme.bubbleOverride == fill, help: fill.label) {
-                                theme.bubbleOverride = fill
-                            }
-                        }
-                    }
-                }
                 Picker("Appearance", selection: $theme.appearance) {
                     ForEach(AppAppearance.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
-            } footer: {
-                Text(theme.bubbleOverride == nil ? "Bubbles match the theme." : "Bubbles: \(theme.bubble.label).")
-                    .font(.irisCaption)
-                    .foregroundStyle(.secondary)
             }
 
             Section {
@@ -161,7 +149,7 @@ private struct AppearanceSettingsView: View {
     }
 
     private var glassFootnote: String {
-        let clear = "Clear glass is far more transparent. See-through window lets the desktop show through the conversation."
+        let clear = "Clear glass is far more transparent, with a polished, reflective edge. See-through window lets the desktop show through the conversation."
         return ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26
             ? clear + " Reduce transparency in System Settings › Accessibility overrides both."
             : clear + " Liquid Glass needs macOS 26; this Mac uses a translucent material instead."
@@ -199,30 +187,6 @@ private struct ThemeSwatch: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("\(option.label) theme")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-/// One bubble colour choice.
-private struct BubbleDot: View {
-    let fill: BubbleFill
-    let isSelected: Bool
-    let help: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Circle()
-                .fill(fill.style)
-                .frame(width: 20, height: 20)
-                .overlay {
-                    if isSelected { Circle().fill(.white).frame(width: 7, height: 7) }
-                }
-                .overlay { Circle().stroke(Palette.hairline, lineWidth: 1) }
-        }
-        .buttonStyle(.plain)
-        .help(help)
-        .accessibilityLabel(help)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }

@@ -13,6 +13,7 @@ struct SidebarView: View {
     @Query(sort: \Conversation.lastActivityAt, order: .reverse) private var conversations: [Conversation]
     @Query(sort: \Contact.createdAt) private var contacts: [Contact]
 
+    @Environment(\.irisStyle) private var style
     @State private var search = ""
     @State private var showingRequests = false
 
@@ -133,6 +134,8 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .background(style.tint.opacity(0.07))
         .searchable(text: $search, placement: .sidebar, prompt: "Search")
         .navigationTitle("Iris")
         .toolbar {

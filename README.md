@@ -105,9 +105,10 @@ with its first 30 lines.
   other Mac is reachable. Under your last message you'll see Sending…,
   Sent or Delivered (saved on their Mac).
 - **Settings › Appearance**: a theme from the Iris spectrum (Iris,
-  Rose, Amber, Lime, Aqua, Sky, Violet or Spectrum), your bubble colour,
-  Light/Dark/System, **Clear** Liquid Glass for a far more transparent
-  look, and **See-through window** to let the desktop show through the
+  Rose, Amber, Lime, Aqua, Sky, Violet or Spectrum) that colours
+  everything, glass included; Light/Dark/System; **Clear** Liquid Glass,
+  far more transparent with a polished, reflective edge; and
+  **See-through window** to let the desktop show through the
   conversation.
 - **View › Text Size** (⌘+, ⌘−, ⌘0) or **Settings › Messages** sets the
   message text size, 85% to 200%.
@@ -146,12 +147,13 @@ tests on every push (`.github/workflows/ci.yml`); releases are described in
 Iris has its own design system: quiet Liquid Glass with one thread of
 spectrum, the path a message travels. The conversation fills the window
 on a solid surface; glass is only the frame floating over it (the
-sidebar, the toolbar group, the composer, notices). The spectrum appears
-in four places: the rim of your own messages, the composer in Whisper
-Mode, the file-transfer bar, and the mark. The default accent is iris violet
+sidebar, the toolbar group, the composer, notices). The full spectrum appears
+in three places: the composer in Whisper Mode, the file-transfer bar,
+and the mark. The default accent is iris violet
 (following your own accent colour if you set one in System Settings);
-Settings › Appearance offers the other spectrum themes, bubble colours,
-clear glass and a see-through window. Increase contrast and Reduce
+Settings › Appearance offers the other spectrum themes (each colours
+the bubbles, accents and glass), clear chrome-like glass and a
+see-through window. Increase contrast and Reduce
 transparency always follow System Settings. Display type is Cormorant Garamond (SIL Open Font
 License, bundled); everything else is SF Pro.
 

@@ -105,10 +105,14 @@ and components kept outside the repository). In code:
 * Settings › Messages has the Text Size slider (85%–200%).
 * Later, at the author's request, Settings › Appearance came back:
   themes from the spectrum (`IrisTheme`, `IrisHue`; deep bubble tones
-  keep white text at 5:1 or better), a bubble colour override
-  (`BubbleFill`, including a spectrum gradient), Light/Dark/System,
+  keep white text at 5:1 or better; Spectrum fills bubbles with a
+  gradient). A theme colours everything: bubbles, accent, selection, the
+  glass (`Glass.tint`), a faint wash on the sidebar, surface and received
+  bubbles. The separate bubble-colour picker and the prism rim on sent
+  bubbles were removed at the author's request. Light/Dark/System,
   Clear Liquid Glass (`Glass.clear` on macOS 26, an ultra-thin material
-  before) and a see-through window (a behind-window `NSVisualEffectView`
+  before, both under `ChromeSheen`: a reflected-sky band, a dark horizon
+  line and a bevelled rim, for a polished chrome look) and a see-through window (a behind-window `NSVisualEffectView`
   under a light surface tint). `IrisStyle` carries them through the
   environment; `irisTheme(_:)` applies them to each scene.
 * Iris runs from any folder. `AppLocation` reports where it runs from and
