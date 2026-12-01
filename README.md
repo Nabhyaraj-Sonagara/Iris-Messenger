@@ -32,7 +32,7 @@ curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/night
 ### By hand
 
 1. Download `Iris.zip` from the
-   [nightly release](https://github.com/Nabhyaraj-Sonagara/LANLink/releases/tag/nightly).
+   [nightly release](https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/tag/nightly).
 2. Unzip it and drag **Iris** to Applications.
 3. Open it. The build is signed but not notarized by Apple, so the first
    time macOS says it can't check it. On macOS 15 or later, open
@@ -60,7 +60,7 @@ curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/night
 
 If macOS says Iris "cannot be opened because of a problem", open
 **Console › Crash Reports**, select the newest **Iris** report and
-[open an issue](https://github.com/Nabhyaraj-Sonagara/LANLink/issues)
+[open an issue](https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/issues)
 with its first 30 lines.
 
 ## Using it
