@@ -479,6 +479,10 @@ final class MessageRouter: FileApprover {
         case .typing:
             guard let conversationID = conversationID(for: payload, from: info) else { return }
             ui?.typingChanged(deviceID: info.deviceID, in: conversationID, isTyping: payload.isTyping ?? false)
+            if payload.conversationID == nil, payload.liveOn != nil || payload.liveDraft != nil {
+                let draft = payload.liveDraft.map { String($0.prefix(PlaceRules.maxPostLength)) }
+                ui?.liveChanged(deviceID: info.deviceID, in: conversationID, on: payload.liveOn, draft: draft)
+            }
         case .roster, .leave:
             conversations?.receiveGroupControl(payload, from: info)
             await sendAck(payload.id, to: info)

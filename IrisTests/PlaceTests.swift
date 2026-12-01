@@ -324,3 +324,45 @@ final class PlaceEngineTests: XCTestCase {
         XCTAssertEqual(h.transport.sentKinds(to: maya.peerID).last, .placeRoster)
     }
 }
+
+/// Live typing: only in direct chats, only from a pinned contact.
+@MainActor
+final class LiveTypingTests: XCTestCase {
+    func testLiveDraftReachesTheUI() async throws {
+        let h = try Harness()
+        defer { h.cleanUp() }
+        let ana = TestPeer(deviceID: "ana-device", name: "Ana")
+        await h.befriend(ana)
+        await h.deliver(SecurePayload(kind: .typing, isTyping: true, liveOn: true, liveDraft: "hel"), from: ana)
+        XCTAssertEqual(h.ui.live.last?.0, ana.deviceID)
+        XCTAssertEqual(h.ui.live.last?.1, true)
+        XCTAssertEqual(h.ui.live.last?.2, "hel")
+    }
+
+    func testNoLiveFromStrangersOrInGroups() async throws {
+        let h = try Harness()
+        defer { h.cleanUp() }
+        let stranger = TestPeer(deviceID: "stranger-device", name: "S")
+        await h.open(stranger)
+        await h.deliver(SecurePayload(kind: .typing, isTyping: true, liveOn: true, liveDraft: "x"), from: stranger)
+        XCTAssertTrue(h.ui.live.isEmpty)
+        let ana = TestPeer(deviceID: "ana-device", name: "Ana")
+        await h.befriend(ana)
+        await h.deliver(SecurePayload(kind: .typing, isTyping: true, conversationID: UUID(), liveOn: true,
+                                      liveDraft: "x"), from: ana)
+        XCTAssertTrue(h.ui.live.isEmpty)
+    }
+
+    func testSendLiveGoesToThePeer() async throws {
+        let h = try Harness()
+        defer { h.cleanUp() }
+        let ana = TestPeer(deviceID: "ana-device", name: "Ana")
+        guard let id = await h.befriend(ana) else { return XCTFail("no chat") }
+        await h.service.sendLive(on: true, draft: "hi", in: id)
+        let sent = h.transport.sent.last { $0.payload.kind == .typing }?.payload
+        XCTAssertEqual(sent?.liveOn, true)
+        XCTAssertEqual(sent?.liveDraft, "hi")
+        await h.service.sendLive(on: false, draft: "secret", in: id)
+        XCTAssertNil(h.transport.sent.last { $0.payload.kind == .typing }?.payload.liveDraft, "no draft once Live is off")
+    }
+}

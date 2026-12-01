@@ -25,6 +25,10 @@ final class RecordingUI: UIEventSink {
     func incomingMessage(in conversationID: UUID, isRequest: Bool) { incoming.append((conversationID, isRequest)) }
     func nudgeReceived(from deviceID: String, in conversationID: UUID) { nudges.append(deviceID) }
     func typingChanged(deviceID: String, in conversationID: UUID, isTyping: Bool) { typing.append((deviceID, isTyping)) }
+    var live: [(String, Bool?, String?)] = []
+    func liveChanged(deviceID: String, in conversationID: UUID, on: Bool?, draft: String?) {
+        live.append((deviceID, on, draft))
+    }
     func pendingKeyChanged(deviceID: String) { pendingKeys.append(deviceID) }
     func verifyRequested(peerID: String) { verifyRequests.append(peerID) }
     func fileProgress(messageID: UUID, fraction: Double) { progress.append((messageID, fraction)) }

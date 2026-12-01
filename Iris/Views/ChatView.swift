@@ -11,6 +11,8 @@ struct ChatView: View {
     var onClose: (() -> Void)?
 
     @Environment(IrisViewModel.self) private var viewModel
+    @Environment(ArcCenter.self) private var arcs: ArcCenter?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.localDeviceID) private var localDeviceID
     @Query private var rawMessages: [Message]
     @Query private var conversationMatches: [Conversation]
@@ -121,6 +123,7 @@ struct ChatView: View {
         HStack(spacing: Space.s3) {
             VStack(alignment: .leading, spacing: Space.hair) {
                 Text(title).font(.irisTitle).lineLimit(1)
+                    .arcAnchor("thread:\(conversationID)", in: arcs)
                 Text(subtitle)
                     .font(typingNames.isEmpty && !isGroup ? .irisMonoCaption : .irisCaption)
                     .italic(!typingNames.isEmpty)
@@ -129,6 +132,15 @@ struct ChatView: View {
             }
             Spacer(minLength: Space.s2)
             HStack(spacing: Space.s1) {
+                if !isGroup, viewModel.canGoLive(conversationID) || viewModel.liveMine.contains(conversationID) {
+                    Button { viewModel.toggleLive(in: conversationID) } label: {
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                    }
+                    .buttonStyle(IconButtonStyle(isOn: viewModel.liveMine.contains(conversationID)))
+                    .help(liveHelp)
+                    .accessibilityLabel("Live")
+                    .accessibilityValue(viewModel.isLive(conversationID) ? "On" : "Off")
+                }
                 if let peerDeviceID {
                     SignalBars(latency: presence?.latency, online: presence != nil)
                         .padding(.horizontal, 6)
@@ -171,6 +183,13 @@ struct ChatView: View {
         .padding(.leading, Space.s4)
         .padding(.trailing, Space.s3)
         .padding(.vertical, Space.s2)
+    }
+
+    private var liveHelp: String {
+        if viewModel.isLive(conversationID) { return "Live: you both see each other type (⌃⌘L)" }
+        if viewModel.liveMine.contains(conversationID) { return "Waiting for \(title) to go Live (⌃⌘L)" }
+        if viewModel.livePeer.contains(conversationID) { return "\(title) wants to go Live (⌃⌘L)" }
+        return "Go Live: see each other's words as they're typed (⌃⌘L)"
     }
 
     /// The changed-key warning. One notice at a time, pinned under the toolbar.
@@ -218,7 +237,9 @@ struct ChatView: View {
                                       endsRun: rows[index].endsRun,
                                       arriving: message.senderID != localDeviceID && message.timestamp > openedAt)
                 }
-                if !typingNames.isEmpty {
+                if let draft = viewModel.liveDrafts[conversationID] {
+                    LiveDraftBubble(text: draft)
+                } else if !typingNames.isEmpty {
                     TypingIndicatorBubble(name: typingNames.first)
                         .transition(.opacity)
                 }
@@ -256,7 +277,8 @@ struct ChatView: View {
                     onSend: send,
                     onNudge: isOnline ? { viewModel.sendNudge(in: conversationID) } : nil,
                     onAttach: { showingFileImporter = true },
-                    onToggleWhisper: { viewModel.toggleWhisper(in: conversationID) })
+                    onToggleWhisper: { viewModel.toggleWhisper(in: conversationID) },
+                    arcKey: "send:\(conversationID)")
     }
 
     @ViewBuilder
@@ -276,7 +298,10 @@ struct ChatView: View {
         guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         draft = ""
         if line.hasPrefix("/"), viewModel.runSlashLine(line) { return }
-        viewModel.send(line, whisper: whisperMode, in: conversationID)
+        guard let id = viewModel.send(line, whisper: whisperMode, in: conversationID), !reduceMotion else { return }
+        let targets = (peerDeviceID.map { ["person:\($0)"] } ?? []) + ["thread:\(conversationID)"]
+        let viewModel = self.viewModel
+        arcs?.launch(from: "send:\(conversationID)", to: targets) { viewModel.isDelivered(id) }
     }
 }
 
@@ -296,8 +321,11 @@ struct ComposerBar: View {
     var onNudge: (() -> Void)?
     var onAttach: (() -> Void)?
     var onToggleWhisper: (() -> Void)?
+    /// Where rainbow arcs start from.
+    var arcKey: String?
 
     @Environment(\.messageTextScale) private var textScale
+    @Environment(ArcCenter.self) private var arcs: ArcCenter?
     @FocusState private var focused: Bool
 
     private var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -340,6 +368,7 @@ struct ComposerBar: View {
                 }
                 Button(action: onSend) { Image(systemName: "arrow.up") }
                     .buttonStyle(IconButtonStyle(variant: .accent))
+                    .arcAnchor(arcKey ?? "send", in: arcs)
                     .disabled(!canSend)
                     .keyboardShortcut(.defaultAction)
                     .help("Send")
@@ -367,6 +396,37 @@ private struct WhisperRim: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+// MARK: - Live
+
+/// The other person's words as they type them, in Live.
+private struct LiveDraftBubble: View {
+    let text: String
+    @Environment(\.messageTextScale) private var textScale
+
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: Space.s1) {
+                Text(text)
+                    .font(.irisBody(scale: textScale))
+                    .lineSpacing(3 * textScale)
+                    .padding(.horizontal, Space.s3)
+                    .padding(.vertical, Space.s2)
+                    .bubble(fromMe: false)
+                    .opacity(0.75)
+                Label("live", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.irisCaption)
+                    .foregroundStyle(.tint)
+                    .padding(.horizontal, Space.s1)
+            }
+            .containerRelativeFrame(.horizontal, alignment: .leading) { width, _ in min(width * 0.72, 440) }
+            Spacer(minLength: 0)
+        }
+        .padding(.top, Space.s4)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Typing live: \(text)")
     }
 }
 

@@ -340,6 +340,18 @@ final class ConversationService {
         }
     }
 
+    /// Live typing in a direct chat: tells the peer whether Live is on and,
+    /// while it is, the draft as it stands. Never sent in groups.
+    func sendLive(on: Bool, draft: String?, in conversationID: UUID) async {
+        guard let conversation = conversation(conversationID), !conversation.isGroup else { return }
+        let text = draft.map { String($0.prefix(PlaceRules.maxPostLength)) }
+        let payload = SecurePayload(kind: .typing, isTyping: !(text ?? "").isEmpty, liveOn: on,
+                                    liveDraft: on ? text : nil)
+        for recipient in recipients(of: conversation) {
+            await router.sendLive(payload, to: recipient)
+        }
+    }
+
     // MARK: - Incoming files
 
     /// Creates (or reuses) the receiving `Message`. `false` refuses.

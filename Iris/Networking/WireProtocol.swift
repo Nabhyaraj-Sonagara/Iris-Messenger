@@ -155,6 +155,10 @@ struct SecurePayload: Codable, Sendable {
     var nonce: Data?
     /// v3: the place Room.
     var place: PlacePayload?
+    /// v3 live typing (direct chats, `typing` payloads): the sender has
+    /// Live on, and their draft as it stands.
+    var liveOn: Bool?
+    var liveDraft: String?
 
     init(kind: PayloadKind,
          id: UUID = UUID(),
@@ -179,7 +183,9 @@ struct SecurePayload: Codable, Sendable {
          epochs: [EpochEntry]? = nil,
          commit: Data? = nil,
          nonce: Data? = nil,
-         place: PlacePayload? = nil) {
+         place: PlacePayload? = nil,
+         liveOn: Bool? = nil,
+         liveDraft: String? = nil) {
         self.kind = kind
         self.id = id
         self.text = text
@@ -204,13 +210,15 @@ struct SecurePayload: Codable, Sendable {
         self.commit = commit
         self.nonce = nonce
         self.place = place
+        self.liveOn = liveOn
+        self.liveDraft = liveDraft
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, id, text, isWhisper, sentAt, echo
         case fileName, fileSize, totalChunks, chunkIndex, chunk, fileDecision
         case isTyping, conversationID, lamport, epoch, transcript, deviceID, name
-        case roster, epochs, commit, nonce, place
+        case roster, epochs, commit, nonce, place, liveOn, liveDraft
     }
 
     /// `kind` and `id` are required; every other field is optional so older
@@ -241,12 +249,14 @@ struct SecurePayload: Codable, Sendable {
         commit = try c.decodeIfPresent(Data.self, forKey: .commit)
         nonce = try c.decodeIfPresent(Data.self, forKey: .nonce)
         place = try c.decodeIfPresent(PlacePayload.self, forKey: .place)
+        liveOn = try c.decodeIfPresent(Bool.self, forKey: .liveOn)
+        liveDraft = try c.decodeIfPresent(String.self, forKey: .liveDraft)
     }
 }
 
 /// Capabilities advertised in `hello` / `helloAck`.
 enum Capability: String, CaseIterable, Sendable {
-    case ack, groups, rooms, verify, place
+    case ack, groups, rooms, verify, place, live
 
     static let advertised: [Capability] = Capability.allCases
     static var advertisedRaw: [String] { advertised.map(\.rawValue) }

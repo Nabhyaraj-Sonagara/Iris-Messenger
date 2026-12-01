@@ -44,6 +44,15 @@ final class IrisViewModel: UIEventSink {
     var renameTarget: Contact?
     /// File › Add Device… (⌘N).
     var showingAddDevice = false
+    /// Live typing: chats where I have Live on, chats where the other
+    /// person does, and their draft while both are on.
+    private(set) var liveMine: Set<UUID> = []
+    private(set) var livePeer: Set<UUID> = []
+    private(set) var liveDrafts: [UUID: String] = [:]
+    @ObservationIgnored private var liveSentAt: [UUID: Date] = [:]
+    @ObservationIgnored private var liveFlush: [UUID: Task<Void, Never>] = [:]
+    /// Glass drops while Iris is in the background (set by `GlassDrops`).
+    @ObservationIgnored var onDrop: (@MainActor (GlassDrop) -> Void)?
     /// A gentle notice (not an error), shown as a toast.
     private(set) var notice: String?
     /// Past Places (⇧⌘P).
@@ -94,9 +103,11 @@ final class IrisViewModel: UIEventSink {
     func incomingMessage(in conversationID: UUID, isRequest: Bool) {
         guard !isRequest else { return }
         typing[conversationID] = nil
+        liveDrafts[conversationID] = nil
         guard conversationID != selectedConversationID || !NSApp.isActive else { return }
         unreadCounts[conversationID, default: 0] += 1
         NSSound(named: "Pop")?.play()
+        dropIfShort(in: conversationID)
     }
 
     func nudgeReceived(from deviceID: String, in conversationID: UUID) {
@@ -152,8 +163,14 @@ final class IrisViewModel: UIEventSink {
 
     // MARK: - Intents
 
-    func send(_ text: String, whisper: Bool, in conversationID: UUID) {
-        conversations.send(text: text, whisper: whisper, in: conversationID)
+    /// Returns the new message's ID, for the rainbow arc.
+    @discardableResult
+    func send(_ text: String, whisper: Bool, in conversationID: UUID) -> UUID? {
+        conversations.send(text: text, whisper: whisper, in: conversationID)?.id
+    }
+
+    func isDelivered(_ messageID: UUID) -> Bool {
+        conversations.message(messageID)?.status == .delivered
     }
 
     func sendFiles(_ urls: [URL], whisper: Bool, in conversationID: UUID) {
@@ -167,6 +184,7 @@ final class IrisViewModel: UIEventSink {
     }
 
     func draftChanged(_ draft: String, in conversationID: UUID) {
+        sendLiveDraft(draft, in: conversationID)
         Task { await conversations.typingChanged(draft, in: conversationID) }
     }
 
@@ -406,7 +424,89 @@ final class IrisViewModel: UIEventSink {
         places.onKnock = { [weak self, weak places] knock in
             guard let self, let room = places?.roster else { return }
             self.showNotice("\(knock.name) wants to join \(room.name)")
+            if !NSApp.isActive {
+                self.onDrop?(GlassDrop(title: room.name, text: "\(knock.name) wants to join", kind: .knock(knock)))
+            }
         }
+        places.onPost = { [weak self, weak places] post in
+            guard let self, !NSApp.isActive, let room = places?.roster,
+                  post.text.count <= GlassDrops.maxLength, self.mentionsMe(post.text) else { return }
+            self.onDrop?(GlassDrop(title: "\(post.senderName) in \(room.name)", text: post.text, kind: .roomMention))
+        }
+    }
+
+    // MARK: - Live typing
+
+    func isLive(_ conversationID: UUID) -> Bool {
+        liveMine.contains(conversationID) && livePeer.contains(conversationID)
+    }
+
+    /// Whether the other Mac in a direct chat can do Live.
+    func canGoLive(_ conversationID: UUID) -> Bool {
+        guard let conversation = conversations.conversation(conversationID), !conversation.isGroup,
+              let deviceID = conversations.peerDeviceID(of: conversation),
+              let session = router.deliverableSession(for: deviceID, group: false) else { return false }
+        return session.has(.live)
+    }
+
+    func toggleLive(in conversationID: UUID) {
+        let on = !liveMine.contains(conversationID)
+        if on { liveMine.insert(conversationID) } else { liveMine.remove(conversationID) }
+        if !on { liveDrafts[conversationID] = nil }
+        Task { await conversations.sendLive(on: on, draft: nil, in: conversationID) }
+        if on, !livePeer.contains(conversationID), let conversation = conversations.conversation(conversationID) {
+            showNotice("Invited \(title(of: conversation)) to go Live")
+        }
+    }
+
+    /// Sends the draft at most 5 times a second, always ending on the latest.
+    private func sendLiveDraft(_ draft: String, in conversationID: UUID) {
+        guard isLive(conversationID) else { return }
+        liveFlush[conversationID]?.cancel()
+        let now = Date()
+        let wait = max(0, 0.2 - now.timeIntervalSince(liveSentAt[conversationID] ?? .distantPast))
+        liveFlush[conversationID] = Task { [weak self] in
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard !Task.isCancelled, let self else { return }
+            self.liveSentAt[conversationID] = Date()
+            await self.conversations.sendLive(on: true, draft: draft, in: conversationID)
+        }
+    }
+
+    func liveChanged(deviceID: String, in conversationID: UUID, on: Bool?, draft: String?) {
+        if let on {
+            if on {
+                let wasOn = livePeer.contains(conversationID)
+                livePeer.insert(conversationID)
+                if !wasOn, !liveMine.contains(conversationID) {
+                    showNotice("\(conversations.displayName(for: deviceID)) wants to go Live")
+                }
+            } else {
+                livePeer.remove(conversationID)
+                liveDrafts[conversationID] = nil
+            }
+        }
+        if let draft, isLive(conversationID) {
+            liveDrafts[conversationID] = draft.isEmpty ? nil : draft
+        }
+    }
+
+    /// A short text in a direct chat becomes a glass drop.
+    private func dropIfShort(in conversationID: UUID) {
+        guard !NSApp.isActive, let onDrop,
+              let conversation = conversations.conversation(conversationID), !conversation.isGroup,
+              let message = conversations.latestMessage(in: conversationID),
+              message.senderID != localDeviceID, !message.isWhisper, !message.isAttachment, !message.isSystem,
+              message.text.count <= GlassDrops.maxLength else { return }
+        onDrop(GlassDrop(title: title(of: conversation), text: message.text, kind: .message(conversationID: conversationID)))
+    }
+
+    /// "@Maya" or "@Maya's MacBook" for this Mac's name.
+    func mentionsMe(_ text: String) -> Bool {
+        let lowered = text.lowercased()
+        let first = localName.split(separator: " ").first.map(String.init) ?? localName
+        let firstPlain = first.replacingOccurrences(of: "'s", with: "").replacingOccurrences(of: "’s", with: "")
+        return [localName, first, firstPlain].contains { !$0.isEmpty && lowered.contains("@" + $0.lowercased()) }
     }
 
     func showNotice(_ text: String) {

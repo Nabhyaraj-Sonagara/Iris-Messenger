@@ -19,10 +19,11 @@ struct IrisApp: App {
     @State private var app = AppModel()
     @State private var theme = ThemeManager()
     @State private var updater = Updater()
+    @State private var drops = GlassDrops()
 
     var body: some Scene {
         WindowGroup {
-            RootView(app: app)
+            RootView(app: app, drops: drops)
                 .irisTheme(theme)
                 .environment(theme)
                 .environment(updater)
@@ -118,6 +119,8 @@ struct IrisApp: App {
 /// Switches on the startup phase.
 struct RootView: View {
     let app: AppModel
+    let drops: GlassDrops
+    @Environment(ThemeManager.self) private var theme
 
     var body: some View {
         switch app.phase {
@@ -135,6 +138,7 @@ struct RootView: View {
                 .environment(services.viewModel)
                 .environment(services.router)
                 .environment(services.places)
+                .task { drops.attach(viewModel: services.viewModel, places: services.places, theme: theme) }
                 .environment(\.localDeviceID, services.identity.deviceID)
                 .modelContainer(services.container)
         }
@@ -166,6 +170,13 @@ private struct ConversationCommands: Commands {
                 set: { _ in if let conversationID { viewModel?.toggleWhisper(in: conversationID) } }))
                 .keyboardShortcut("w", modifiers: [.command, .control])
                 .disabled(conversationID == nil)
+            Toggle("Live", isOn: Binding(
+                get: { conversationID.map { viewModel?.liveMine.contains($0) ?? false } ?? false },
+                set: { _ in if let conversationID { viewModel?.toggleLive(in: conversationID) } }))
+                .keyboardShortcut("l", modifiers: [.command, .control])
+                .disabled(conversationID.map {
+                    !(viewModel?.canGoLive($0) ?? false) && !(viewModel?.liveMine.contains($0) ?? false)
+                } ?? true)
             Divider()
             Button("Device Info") { viewModel?.deviceInfoRequest += 1 }
                 .keyboardShortcut("i", modifiers: .command)

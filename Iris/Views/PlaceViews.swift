@@ -9,6 +9,8 @@ import SwiftData
 struct PlaceWindow: View {
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(PlaceEngine.self) private var places
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var arcs = ArcCenter()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,6 +32,9 @@ struct PlaceWindow: View {
             }
             .padding([.horizontal, .bottom], Space.s3)
         }
+        .coordinateSpace(.named(ArcSpace.name))
+        .overlay { if !reduceMotion { ArcLayer() } }
+        .environment(arcs)
         .surfaceBackground()
         .animation(Motion.standard, value: viewModel.selectedConversationID)
         .navigationTitle(places.roster?.name ?? "Iris")
@@ -60,6 +65,7 @@ struct PlaceWindow: View {
 /// Everyone on this network running Iris, then Elsewhere: people and
 /// groups who aren't here. Click someone to open a private thread.
 struct PeopleStrip: View {
+    @Environment(ArcCenter.self) private var arcs: ArcCenter?
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(PlaceEngine.self) private var places
     @Environment(MessageRouter.self) private var router
@@ -106,6 +112,7 @@ struct PeopleStrip: View {
                                    isOpening: viewModel.openingPeerID == person.peerID) {
                             open(person)
                         }
+                        .arcAnchor("person:\(person.deviceID ?? person.peerID)", in: arcs)
                     }
                 }
                 .padding(.vertical, Space.s2)
@@ -370,6 +377,8 @@ private struct NearbyRoomCard: View {
 
 /// The shared board: everyone in the Room, names on runs of messages.
 struct RoomBoard: View {
+    @Environment(ArcCenter.self) private var arcs: ArcCenter?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(PlaceEngine.self) private var places
     @Environment(\.localDeviceID) private var localDeviceID
     @Environment(\.messageTextScale) private var textScale
@@ -422,7 +431,7 @@ struct RoomBoard: View {
             .padding(.top, Space.s1)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerBar(draft: $draft, placeholder: "Say something to the room…", onSend: send)
+            ComposerBar(draft: $draft, placeholder: "Say something to the room…", onSend: send, arcKey: "send:room")
         }
     }
 
@@ -431,6 +440,7 @@ struct RoomBoard: View {
             if let roster = places.roster {
                 VStack(alignment: .leading, spacing: Space.hair) {
                     Text(roster.name).serif(.titleSerif).lineLimit(1)
+                        .arcAnchor("board", in: arcs)
                     Text(places.isHost ? "You're hosting · \(roster.members.count) inside"
                                        : "Hosted by \(roster.host?.name ?? "someone") · \(roster.members.count) inside")
                         .font(.irisCaption)
@@ -460,6 +470,8 @@ struct RoomBoard: View {
     private func send() {
         let text = draft
         draft = ""
+        guard PlaceRules.validText(text) != nil else { return }
+        if !reduceMotion { arcs?.launch(from: "send:room", to: ["board"]) { true } }
         Task { await places.post(text) }
     }
 }

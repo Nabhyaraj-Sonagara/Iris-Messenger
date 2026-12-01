@@ -19,6 +19,7 @@ struct SettingsView: View {
 private struct GeneralSettingsView: View {
     @Environment(Updater.self) private var updater
     @State private var loginItem = LoginItem()
+    @AppStorage(GlassDrops.enabledKey) private var dropsEnabled = true
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -51,6 +52,8 @@ private struct GeneralSettingsView: View {
                             .plainAccentButtonStyle()
                     }
                 }
+                Toggle("Glass drops", isOn: $dropsEnabled)
+                    .help("While Iris is in the background, short messages and knocks float on your desktop as glass cards you can reply to.")
                 Toggle("Open at login", isOn: Binding(get: { loginItem.isEnabled },
                                                       set: { loginItem.setEnabled($0) }))
                     .disabled(AppLocation.isTranslocated)

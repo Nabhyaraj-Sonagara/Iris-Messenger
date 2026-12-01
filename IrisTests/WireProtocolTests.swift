@@ -110,7 +110,7 @@ final class WireProtocolTests: XCTestCase {
         XCTAssertNil(required(.ready))
         XCTAssertEqual(required(.placePost), .place)
         XCTAssertEqual(required(.placeKnock), .place)
-        XCTAssertEqual(Capability.advertisedRaw, ["ack", "groups", "rooms", "verify", "place"])
+        XCTAssertEqual(Capability.advertisedRaw, ["ack", "groups", "rooms", "verify", "place", "live"])
         XCTAssertTrue(PayloadKind.placeRoster.isPlace)
         XCTAssertFalse(PayloadKind.roster.isPlace)
         XCTAssertTrue(PayloadKind.verifyNonce.isVerify)
