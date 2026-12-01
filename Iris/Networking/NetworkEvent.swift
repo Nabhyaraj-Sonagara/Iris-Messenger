@@ -42,4 +42,6 @@ protocol SessionTransport: AnyObject, Sendable {
                   payloadTemplate: SecurePayload) async -> FileSendResult
     func close(peerID: String) async
     func setFileApprover(_ approver: FileApprover) async
+    /// Adds the hosted Room to this Mac's Bonjour TXT record, or removes it.
+    func advertisePlace(_ place: PlaceAdvert?) async
 }

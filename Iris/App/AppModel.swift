@@ -23,6 +23,7 @@ final class AppModel {
         let viewModel: IrisViewModel
         let attachments: AttachmentStore
         let rooms: RoomStore
+        let places: PlaceEngine
     }
 
     enum Phase {
@@ -89,6 +90,9 @@ final class AppModel {
         router.conversations = conversations
         router.ui = viewModel
         router.rooms = rooms
+        let places = PlaceEngine(router: router, archive: PlaceArchive(paths: paths))
+        router.places = places
+        viewModel.attach(places)
         let actions = LiveActions(conversations: conversations, router: router)
         let mainContext = container.mainContext
         viewModel.services = AppServices(
@@ -104,7 +108,8 @@ final class AppModel {
         }
         phase = .running(Services(container: container, identity: identity, session: session,
                                   router: router, conversations: conversations,
-                                  viewModel: viewModel, attachments: attachments, rooms: rooms))
+                                  viewModel: viewModel, attachments: attachments, rooms: rooms,
+                                  places: places))
     }
 
     func retry() async {
@@ -168,6 +173,7 @@ final class AppModel {
     /// Quit: end the rooms this Mac created (at most ~1 s), then stop.
     func prepareToQuit() async {
         guard let services else { return }
+        await services.places.leave()
         await services.conversations.endAllRooms()
     }
 

@@ -15,7 +15,9 @@ struct PeerPresence: Identifiable, Hashable, Sendable {
     var name: String?
     var state: PresenceState
     /// Smoothed round-trip latency from the encrypted heartbeat.
-    var latency: TimeInterval?
+    var latency: TimeInterval? = nil
+    /// The Room this Mac hosts, from its Bonjour TXT record.
+    var place: PlaceAdvert? = nil
 
     var id: String { peerID }
 

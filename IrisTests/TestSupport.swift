@@ -87,6 +87,12 @@ final class FakeTransport: SessionTransport {
         self.approver = approver
     }
 
+    var advertisedPlaces: [PlaceAdvert?] = []
+
+    func advertisePlace(_ place: PlaceAdvert?) async {
+        advertisedPlaces.append(place)
+    }
+
     func sentKinds(to peerID: String? = nil) -> [PayloadKind] {
         sent.filter { peerID == nil || $0.peerID == peerID }.map(\.payload.kind)
     }
@@ -132,6 +138,7 @@ final class Harness {
     let clock = TestClock()
     let paths: AppPaths
     let rooms = RoomStore()
+    let places: PlaceEngine
 
     init(deviceID: String = "local-device", name: String = "Local Mac") throws {
         container = try StoreSetup.inMemoryContainer()
@@ -153,6 +160,8 @@ final class Harness {
         router.ui = ui
         router.rooms = rooms
         service.rooms = rooms
+        places = PlaceEngine(router: router, archive: PlaceArchive(paths: paths), clock: { clock.now })
+        router.places = places
     }
 
     var attachments: AttachmentStore { AttachmentStore(paths: paths) }

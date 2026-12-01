@@ -4,6 +4,7 @@ import SwiftData
 /// A room: text only, memory only, gone when it ends (Technical Plan §9).
 struct RoomChatView: View {
     let roomID: UUID
+    var onClose: (() -> Void)?
 
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(\.localDeviceID) private var localDeviceID
@@ -59,21 +60,39 @@ struct RoomChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ComposerBar(draft: $draft, placeholder: "Message \(room.title)", onSend: send)
         }
-        .surfaceBackground()
-        .navigationTitle(room.title)
-        .navigationSubtitle("\(room.members.count) people · ephemeral")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) { countdown(room) }
-            ToolbarItem(placement: .primaryAction) {
-                Button(role: .destructive) {
-                    viewModel.endRoom(roomID)
-                } label: {
-                    Label(room.creatorID == localDeviceID ? "End Room" : "Leave",
-                          systemImage: room.creatorID == localDeviceID ? "xmark.circle" : "rectangle.portrait.and.arrow.right")
+        .safeAreaInset(edge: .top, spacing: 0) {
+            HStack(spacing: Space.s3) {
+                VStack(alignment: .leading, spacing: Space.hair) {
+                    Text(room.title).font(.irisTitle).lineLimit(1)
+                    Text("\(room.members.count) people · private, not saved")
+                        .font(.irisCaption)
+                        .foregroundStyle(.secondary)
                 }
-                .help(room.creatorID == localDeviceID ? "End the room for everyone" : "Leave the room")
+                Spacer(minLength: Space.s2)
+                countdown(room)
+                HStack(spacing: Space.s1) {
+                    Button {
+                        viewModel.endRoom(roomID)
+                    } label: {
+                        Image(systemName: room.creatorID == localDeviceID ? "xmark.circle" : "rectangle.portrait.and.arrow.right")
+                    }
+                    .buttonStyle(IconButtonStyle())
+                    .help(room.creatorID == localDeviceID ? "End the room for everyone" : "Leave the room")
+                    if let onClose {
+                        Button(action: onClose) { Image(systemName: "xmark") }
+                            .buttonStyle(IconButtonStyle())
+                            .keyboardShortcut(.cancelAction)
+                            .help("Close (Esc)")
+                    }
+                }
+                .padding(3)
+                .glassSurface(in: Capsule(), weight: .strong)
             }
+            .padding(.leading, Space.s4)
+            .padding(.trailing, Space.s3)
+            .padding(.vertical, Space.s2)
         }
+        .surfaceBackground()
     }
 
     @ViewBuilder

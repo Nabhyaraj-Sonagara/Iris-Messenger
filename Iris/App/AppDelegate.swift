@@ -1,12 +1,14 @@
 import AppKit
 
-/// AppKit hooks. On quit, rooms this Mac created are ended for everyone
-/// (`roomEnd`), waiting at most 1 s.
+/// AppKit hooks. On quit, private rooms this Mac created are ended for
+/// everyone (`roomEnd`) and a place Room is left properly, so hosting
+/// passes on at once; waiting at most 1 s.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var app: AppModel?
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let app, app.services?.rooms.rooms.isEmpty == false else { return .terminateNow }
+        guard let app, let services = app.services,
+              !services.rooms.rooms.isEmpty || services.places.isInside else { return .terminateNow }
         Task { @MainActor in
             // Whichever finishes first: the roomEnd sends, or 1 s.
             await withTaskGroup(of: Void.self) { group in

@@ -57,6 +57,8 @@ final class MessageRouter: FileApprover {
     @ObservationIgnored weak var ui: UIEventSink?
     /// Rooms (Phase 5): memory only, room-scoped pins.
     @ObservationIgnored weak var rooms: RoomStore?
+    /// The place Room (v3).
+    @ObservationIgnored weak var places: PlaceEngine?
 
     // MARK: Tunables (tests shorten them)
 
@@ -126,6 +128,7 @@ final class MessageRouter: FileApprover {
                 seconds += 1
                 self.verifyTick()
                 self.roomTick()
+                await self.places?.tick()
                 if seconds % Self.reconnectInterval == 0 { await self.reconnectTick() }
                 if seconds % Self.expiryInterval == 0 { self.expireRows() }
             }
@@ -440,6 +443,10 @@ final class MessageRouter: FileApprover {
 
         if payload.kind.isVerify {
             if info.trust != .refused { await receiveVerify(payload, from: info) }
+            return
+        }
+        if payload.kind.isPlace {
+            if info.trust != .refused { await places?.receive(payload, from: info) }
             return
         }
         if let roomID = payload.conversationID, let room = rooms?.rooms[roomID] {

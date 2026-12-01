@@ -67,6 +67,14 @@ enum PayloadKind: String, Codable, Sendable {
     case verifyCommit
     case verifyNonce
     case verifyReveal
+    // The place Room (v3): an open board for everyone at an event.
+    case placeKnock
+    case placeAdmit
+    case placeDeny
+    case placeRoster
+    case placePost
+    case placeLeave
+    case placeHandoff
     /// A kind from a newer build; skipped on receipt.
     case unknown
 
@@ -77,6 +85,15 @@ enum PayloadKind: String, Codable, Sendable {
 
     var isVerify: Bool {
         self == .verifyCommit || self == .verifyNonce || self == .verifyReveal
+    }
+
+    var isPlace: Bool {
+        switch self {
+        case .placeKnock, .placeAdmit, .placeDeny, .placeRoster, .placePost, .placeLeave, .placeHandoff:
+            return true
+        default:
+            return false
+        }
     }
 }
 
@@ -136,6 +153,8 @@ struct SecurePayload: Codable, Sendable {
     var epochs: [EpochEntry]?
     var commit: Data?
     var nonce: Data?
+    /// v3: the place Room.
+    var place: PlacePayload?
 
     init(kind: PayloadKind,
          id: UUID = UUID(),
@@ -159,7 +178,8 @@ struct SecurePayload: Codable, Sendable {
          roster: RosterPayload? = nil,
          epochs: [EpochEntry]? = nil,
          commit: Data? = nil,
-         nonce: Data? = nil) {
+         nonce: Data? = nil,
+         place: PlacePayload? = nil) {
         self.kind = kind
         self.id = id
         self.text = text
@@ -183,13 +203,14 @@ struct SecurePayload: Codable, Sendable {
         self.epochs = epochs
         self.commit = commit
         self.nonce = nonce
+        self.place = place
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, id, text, isWhisper, sentAt, echo
         case fileName, fileSize, totalChunks, chunkIndex, chunk, fileDecision
         case isTyping, conversationID, lamport, epoch, transcript, deviceID, name
-        case roster, epochs, commit, nonce
+        case roster, epochs, commit, nonce, place
     }
 
     /// `kind` and `id` are required; every other field is optional so older
@@ -219,12 +240,13 @@ struct SecurePayload: Codable, Sendable {
         epochs = try c.decodeIfPresent([EpochEntry].self, forKey: .epochs)
         commit = try c.decodeIfPresent(Data.self, forKey: .commit)
         nonce = try c.decodeIfPresent(Data.self, forKey: .nonce)
+        place = try c.decodeIfPresent(PlacePayload.self, forKey: .place)
     }
 }
 
 /// Capabilities advertised in `hello` / `helloAck`.
 enum Capability: String, CaseIterable, Sendable {
-    case ack, groups, rooms, verify
+    case ack, groups, rooms, verify, place
 
     static let advertised: [Capability] = Capability.allCases
     static var advertisedRaw: [String] { advertised.map(\.rawValue) }
@@ -246,6 +268,8 @@ enum Capability: String, CaseIterable, Sendable {
             return .ack
         case .verifyCommit, .verifyNonce, .verifyReveal:
             return .verify
+        case .placeKnock, .placeAdmit, .placeDeny, .placeRoster, .placePost, .placeLeave, .placeHandoff:
+            return .place
         case .ping, .pong, .ready, .fileReply, .unknown:
             return nil
         }

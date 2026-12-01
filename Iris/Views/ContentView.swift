@@ -1,9 +1,8 @@
 import SwiftUI
 import SwiftData
 
-/// Root layout: the conversation fills the window as the content layer
-/// and the sidebar floats above it (macOS 26 draws it as Liquid Glass).
-/// Toasts and the command palette float on glass too.
+/// Root layout: the place window (people here, the Room, thread panels),
+/// with toasts, sheets and the command palette above it.
 struct ContentView: View {
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(ThemeManager.self) private var theme
@@ -14,25 +13,7 @@ struct ContentView: View {
     var body: some View {
         @Bindable var viewModel = viewModel
 
-        NavigationSplitView {
-            SidebarView(selection: $viewModel.selectedConversationID)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 340)
-        } detail: {
-            Group {
-                if let id = viewModel.selectedConversationID {
-                    // `.id(id)` resets the chat's local state (draft) when
-                    // switching conversations.
-                    if viewModel.rooms.rooms[id] != nil {
-                        RoomChatView(roomID: id).id(id)
-                    } else {
-                        ChatView(conversationID: id).id(id)
-                    }
-                } else {
-                    WelcomeView()
-                }
-            }
-            .surfaceBackground()
-        }
+        PlaceWindow()
         .overlay(alignment: .top) { toasts }
         .overlay {
             if viewModel.paletteVisible {
@@ -62,6 +43,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $viewModel.showingAddDevice) { AddDeviceView() }
+        .sheet(isPresented: $viewModel.showingPastPlaces) { PastPlacesView() }
         .onChange(of: viewModel.activeSheet) { _, sheet in
             if sheet == .settings {
                 viewModel.activeSheet = nil
@@ -88,6 +70,7 @@ struct ContentView: View {
         .onChange(of: viewModel.renameTarget) { _, target in renameText = target?.alias ?? "" }
         .animation(Motion.reveal, value: viewModel.activeNudge)
         .animation(Motion.reveal, value: viewModel.errorBanner)
+        .animation(Motion.reveal, value: viewModel.notice)
     }
 
     private var toasts: some View {
@@ -95,42 +78,14 @@ struct ContentView: View {
             if let nudge = viewModel.activeNudge {
                 Toast(text: nudge, systemImage: "hand.wave")
             }
+            if let notice = viewModel.notice {
+                Toast(text: notice, systemImage: "sparkle")
+            }
             if let error = viewModel.errorBanner {
                 Toast(text: error, systemImage: "exclamationmark.circle.fill", isError: true)
             }
         }
         .padding(.top, Space.s3)
-    }
-}
-
-/// Shown when nothing is selected: the mark, the promise, what's nearby.
-struct WelcomeView: View {
-    @Environment(IrisViewModel.self) private var viewModel
-
-    private var nearbyCount: Int { viewModel.presence.count }
-
-    var body: some View {
-        VStack(spacing: Space.s4) {
-            Wordmark(markSize: 64)
-            Text("Say it across the room")
-                .serif(.display)
-                .foregroundStyle(.secondary)
-            Text("Private messages between Macs on the same network. End-to-end encrypted, with no accounts and no cloud.")
-                .font(.irisCallout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
-            Text(nearbyCount == 0 ? "Looking for nearby Macs…"
-                 : "\(nearbyCount) Mac\(nearbyCount == 1 ? "" : "s") nearby. Choose one in the sidebar.")
-                .font(.irisCaption)
-                .foregroundStyle(Palette.inkFaint)
-                .padding(.top, Space.s2)
-            Text("Press ⌘K to search chats and commands.")
-                .font(.irisCaption)
-                .foregroundStyle(Palette.inkFaint)
-        }
-        .padding(Space.s8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

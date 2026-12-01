@@ -49,7 +49,7 @@ struct IrisApp: App {
                 Button("New Group…") { viewModel?.activeSheet = .groupComposer }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                     .disabled(viewModel == nil)
-                Button("New Room…") { viewModel?.activeSheet = .roomComposer(durationSeconds: nil) }
+                Button("New Private Room…") { viewModel?.activeSheet = .roomComposer(durationSeconds: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
                     .disabled(viewModel == nil)
             }
@@ -72,6 +72,15 @@ struct IrisApp: App {
                 }
             }
             ConversationCommands(viewModel: viewModel)
+            CommandMenu("Room") {
+                Button("Leave Room") {
+                    if let places = app.services?.places { Task { await places.leave() } }
+                }
+                .disabled(app.services?.places.isInside != true)
+                Button("Past Places…") { viewModel?.showingPastPlaces = true }
+                    .keyboardShortcut("p", modifiers: [.command, .shift])
+                    .disabled(viewModel == nil)
+            }
         }
 
         Settings {
@@ -125,6 +134,7 @@ struct RootView: View {
             ContentView()
                 .environment(services.viewModel)
                 .environment(services.router)
+                .environment(services.places)
                 .environment(\.localDeviceID, services.identity.deviceID)
                 .modelContainer(services.container)
         }

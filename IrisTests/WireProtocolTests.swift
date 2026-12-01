@@ -108,7 +108,11 @@ final class WireProtocolTests: XCTestCase {
         XCTAssertNil(required(.ping))
         XCTAssertNil(required(.fileReply))
         XCTAssertNil(required(.ready))
-        XCTAssertEqual(Capability.advertisedRaw, ["ack", "groups", "rooms", "verify"])
+        XCTAssertEqual(required(.placePost), .place)
+        XCTAssertEqual(required(.placeKnock), .place)
+        XCTAssertEqual(Capability.advertisedRaw, ["ack", "groups", "rooms", "verify", "place"])
+        XCTAssertTrue(PayloadKind.placeRoster.isPlace)
+        XCTAssertFalse(PayloadKind.roster.isPlace)
         XCTAssertTrue(PayloadKind.verifyNonce.isVerify)
         XCTAssertFalse(PayloadKind.message.isVerify)
     }

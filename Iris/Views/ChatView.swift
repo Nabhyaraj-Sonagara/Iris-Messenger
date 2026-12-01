@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// anywhere to send them.
 struct ChatView: View {
     let conversationID: UUID
+    /// Closes the thread panel.
+    var onClose: (() -> Void)?
 
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(\.localDeviceID) private var localDeviceID
@@ -22,8 +24,9 @@ struct ChatView: View {
     /// Messages from others newer than this animate in.
     @State private var openedAt = Date()
 
-    init(conversationID: UUID) {
+    init(conversationID: UUID, onClose: (() -> Void)? = nil) {
         self.conversationID = conversationID
+        self.onClose = onClose
         _rawMessages = Query(filter: Queries.messagePredicate(conversationID))
         _conversationMatches = Query(filter: Queries.conversationPredicate(conversationID))
     }
@@ -77,14 +80,16 @@ struct ChatView: View {
 
     var body: some View {
         messageList
-            .safeAreaInset(edge: .top, spacing: 0) { keyWarning }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    header
+                    keyWarning
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if isReadOnly { readOnlyBar } else { composer }
             }
             .surfaceBackground()
-            .navigationTitle(title)
-            .navigationSubtitle(subtitle)
-            .toolbar { toolbar }
             .sheet(isPresented: $showingGroupInfo) {
                 if let conversation { GroupInfoView(group: conversation) }
             }
@@ -107,41 +112,65 @@ struct ChatView: View {
             .overlay { dropOverlay }
     }
 
-    // MARK: - Toolbar
+    // MARK: - Header
 
-    /// One toolbar group, primary action trailing. Every item is also in
+    /// The thread's title bar inside its panel: who, how they're
+    /// connected, and one glass group of actions. Every action is also in
     /// the Conversation menu.
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if let peerDeviceID {
-                SignalBars(latency: presence?.latency, online: presence != nil)
-                    .padding(.horizontal, 6)
-                Button {
-                    viewModel.verify(deviceID: peerDeviceID)
-                } label: {
-                    Label("Encryption Details", systemImage: pendingKeyContacts.isEmpty ? "lock.shield"
-                                                                                       : "exclamationmark.shield.fill")
-                }
-                .help(peerContact?.trust == .verified ? "Encryption details · Verified"
-                                                      : "Encryption details · Compare safety codes")
-                Button { showingDeviceInfo = true } label: {
-                    Label("Device Info", systemImage: "info.circle")
-                }
-                .help("Device info")
-                .popover(isPresented: $showingDeviceInfo, arrowEdge: .bottom) {
-                    if let contact = peerContact {
-                        DeviceInfoView(contact: contact, presence: presence)
+    private var header: some View {
+        HStack(spacing: Space.s3) {
+            VStack(alignment: .leading, spacing: Space.hair) {
+                Text(title).font(.irisTitle).lineLimit(1)
+                Text(subtitle)
+                    .font(typingNames.isEmpty && !isGroup ? .irisMonoCaption : .irisCaption)
+                    .italic(!typingNames.isEmpty)
+                    .foregroundStyle(typingNames.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
+                    .lineLimit(1)
+            }
+            Spacer(minLength: Space.s2)
+            HStack(spacing: Space.s1) {
+                if let peerDeviceID {
+                    SignalBars(latency: presence?.latency, online: presence != nil)
+                        .padding(.horizontal, 6)
+                    Button {
+                        viewModel.verify(deviceID: peerDeviceID)
+                    } label: {
+                        Image(systemName: pendingKeyContacts.isEmpty ? "lock.shield" : "exclamationmark.shield.fill")
                     }
+                    .buttonStyle(IconButtonStyle())
+                    .help(peerContact?.trust == .verified ? "Encryption details · Verified"
+                                                          : "Encryption details · Compare safety codes")
+                    .accessibilityLabel("Encryption Details")
+                    Button { showingDeviceInfo = true } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(IconButtonStyle())
+                        .help("Device info")
+                        .accessibilityLabel("Device Info")
+                        .popover(isPresented: $showingDeviceInfo, arrowEdge: .bottom) {
+                            if let contact = peerContact {
+                                DeviceInfoView(contact: contact, presence: presence)
+                            }
+                        }
+                }
+                if isGroup {
+                    Button { showingGroupInfo = true } label: { Image(systemName: "info.circle") }
+                        .buttonStyle(IconButtonStyle())
+                        .help("Members")
+                        .accessibilityLabel("Group Info")
+                }
+                if let onClose {
+                    Button(action: onClose) { Image(systemName: "xmark") }
+                        .buttonStyle(IconButtonStyle())
+                        .keyboardShortcut(.cancelAction)
+                        .help("Close (Esc)")
+                        .accessibilityLabel("Close")
                 }
             }
-            if isGroup {
-                Button { showingGroupInfo = true } label: {
-                    Label("Group Info", systemImage: "info.circle")
-                }
-                .help("Members")
-            }
+            .padding(3)
+            .glassSurface(in: Capsule(), weight: .strong)
         }
+        .padding(.leading, Space.s4)
+        .padding(.trailing, Space.s3)
+        .padding(.vertical, Space.s2)
     }
 
     /// The changed-key warning. One notice at a time, pinned under the toolbar.

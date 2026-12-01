@@ -44,6 +44,12 @@ final class IrisViewModel: UIEventSink {
     var renameTarget: Contact?
     /// File › Add Device… (⌘N).
     var showingAddDevice = false
+    /// A gentle notice (not an error), shown as a toast.
+    private(set) var notice: String?
+    /// Past Places (⇧⌘P).
+    var showingPastPlaces = false
+    @ObservationIgnored private var noticeClearTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var places: PlaceEngine?
 
     // MARK: Dependencies
 
@@ -390,6 +396,27 @@ final class IrisViewModel: UIEventSink {
         if let contact = conversations.contact(deviceID) { return String(contact.peerID.prefix(8)) }
         if let session = router.session(forDevice: deviceID) { return String(session.peerID.prefix(8)) }
         return String(deviceID.prefix(8))
+    }
+
+    // MARK: - The place Room
+
+    func attach(_ places: PlaceEngine) {
+        self.places = places
+        places.onNotice = { [weak self] text in self?.showNotice(text) }
+        places.onKnock = { [weak self, weak places] knock in
+            guard let self, let room = places?.roster else { return }
+            self.showNotice("\(knock.name) wants to join \(room.name)")
+        }
+    }
+
+    func showNotice(_ text: String) {
+        notice = text
+        noticeClearTask?.cancel()
+        noticeClearTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            self?.notice = nil
+        }
     }
 
     // MARK: - Menu commands on the open conversation

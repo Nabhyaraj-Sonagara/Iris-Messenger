@@ -46,7 +46,11 @@ final class SessionManager: SessionTransport, @unchecked Sendable {
     private struct DiscoveredPeer {
         var name: String?
         var endpoint: NWEndpoint
+        var place: PlaceAdvert?
     }
+
+    /// The Room this Mac hosts, in its TXT record. Queue only.
+    private var advertisedPlace: PlaceAdvert?
 
     init(identity: Identity, attachments: AttachmentStore,
          port: UInt16 = 42424, advertise: Bool = true, browse: Bool = true) {
@@ -187,11 +191,7 @@ final class SessionManager: SessionTransport, @unchecked Sendable {
         }
 
         if advertise {
-            listener.service = NWListener.Service(
-                name: bonjourName(), type: Config.serviceType, domain: nil,
-                txtRecord: encodeTXT(["id": identity.peerID,
-                                      "name": identity.displayName,
-                                      "proto": String(WireProtocol.protocolVersion)]))
+            listener.service = service()
         }
 
         listener.newConnectionHandler = { [weak self] connection in
@@ -216,6 +216,25 @@ final class SessionManager: SessionTransport, @unchecked Sendable {
         }
         listener.start(queue: queue)
         self.listener = listener
+    }
+
+    /// The Bonjour service with this Mac's TXT record, Room included.
+    private func service() -> NWListener.Service {
+        var txt = ["id": identity.peerID,
+                   "name": identity.displayName,
+                   "proto": String(WireProtocol.protocolVersion)]
+        if let place = advertisedPlace {
+            txt.merge(place.txt) { _, new in new }
+        }
+        return NWListener.Service(name: bonjourName(), type: Config.serviceType, domain: nil,
+                                  txtRecord: encodeTXT(txt))
+    }
+
+    func advertisePlace(_ place: PlaceAdvert?) async {
+        await onQueue {
+            self.advertisedPlace = place
+            if self.advertise { self.listener?.service = self.service() }
+        }
     }
 
     /// `<displayName>-<first 4 hex of peerID>`.
@@ -248,7 +267,8 @@ final class SessionManager: SessionTransport, @unchecked Sendable {
             guard case .bonjour(let txt) = result.metadata,
                   let peerID = txt["id"], peerID != identity.peerID else { continue }
             if let proto = txt["proto"].flatMap(Int.init), proto < WireProtocol.protocolVersion { continue }
-            snapshot[peerID] = DiscoveredPeer(name: txt["name"], endpoint: result.endpoint)
+            snapshot[peerID] = DiscoveredPeer(name: txt["name"], endpoint: result.endpoint,
+                                              place: PlaceAdvert(txt: txt.dictionary))
         }
         discovered = snapshot
         dialVisiblePeers()
@@ -323,7 +343,8 @@ final class SessionManager: SessionTransport, @unchecked Sendable {
             list.append(PeerPresence(peerID: peerID,
                                      name: session?.remoteName ?? discovered[peerID]?.name,
                                      state: session == nil ? .visible : .connected,
-                                     latency: latency[peerID]))
+                                     latency: latency[peerID],
+                                     place: discovered[peerID]?.place))
         }
         continuation.yield(.presence(list.sorted { $0.peerID < $1.peerID }))
     }
