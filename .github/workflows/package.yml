@@ -1,0 +1,71 @@
+name: Package
+
+# Builds Iris.app (universal, ad-hoc signed — no certificate or Apple
+# account needed) and publishes it, with install.sh, to the rolling
+# `nightly` pre-release. Install with:
+#   curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
+
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths-ignore: ["**.md", "docs/**", "design/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: package
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_16.2.app
+
+      - name: Generate project
+        run: brew install xcodegen && xcodegen generate
+
+      - name: Build (Release, universal, ad-hoc signed)
+        run: |
+          set -o pipefail
+          xcodebuild build -scheme Iris -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath build \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            | tee build/xcodebuild.log | grep -E "error:|warning:|BUILD" || true
+          test -d build/Build/Products/Release/Iris.app
+
+      - name: Verify and zip
+        run: |
+          app=build/Build/Products/Release/Iris.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -archs "$app/Contents/MacOS/Iris"
+          mkdir -p dist
+          ditto -c -k --keepParent "$app" dist/Iris.zip
+          cp scripts/install.sh dist/install.sh
+          shasum -a 256 dist/Iris.zip | tee dist/Iris.zip.sha256
+
+      - name: Publish the nightly pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/Build/Products/Release/Iris.app/Contents/Info.plist)"
+          gh release delete nightly --cleanup-tag --yes || true
+          gh release create nightly dist/Iris.zip dist/Iris.zip.sha256 dist/install.sh \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Iris $version (build $GITHUB_RUN_NUMBER)" \
+            --notes "Latest build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}.
+
+          Install or update:
+
+          \`\`\`
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly/install.sh | bash
+          \`\`\`
+
+          Or download Iris.zip, unzip it, move Iris to Applications, then right-click it and choose Open the first time."

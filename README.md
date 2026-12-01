@@ -8,16 +8,19 @@ whispers.
 
 ## Install
 
-1. Download the latest `Iris-x.y.z.dmg` from
-   [Releases](https://github.com/Nabhyaraj-Sonagara/LanLink/releases/latest).
-2. Open it and drag **Iris** to **Applications**.
-3. Open Iris. macOS says it "cannot verify the developer", because
-   Iris is free and signed with its own certificate instead of a paid
-   Apple Developer ID. Click **Done**, then open **System Settings →
-   Privacy & Security**, scroll down and click **Open Anyway** next to
-   Iris. You only do this once; updates install themselves through
-   Sparkle (Settings → General).
-4. Approve the **Local Network** prompt on both Macs.
+Paste this into Terminal (macOS 14 or later):
+
+```bash
+curl -fsSL https://github.com/Nabhyaraj-Sonagara/LANLink/releases/download/nightly/install.sh | bash
+```
+
+It downloads the latest build, puts **Iris** in Applications and opens it.
+Run it again to update. Approve the **Local Network** prompt on both Macs.
+
+Or by hand: download `Iris.zip` from the
+[nightly release](https://github.com/Nabhyaraj-Sonagara/LANLink/releases/tag/nightly),
+unzip it, drag **Iris** to Applications, then **right-click → Open** the
+first time (the build isn't notarized by Apple, so macOS asks once).
 
 <!-- Screenshots of each step go in docs/images/open-anyway-{1,2,3}.png
      (taken during the release spike, docs/RELEASING.md). -->
