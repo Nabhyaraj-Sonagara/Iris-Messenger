@@ -44,5 +44,7 @@ ditto "$tmp/unzipped/Iris.app" "$dest/Iris.app"
 # Files fetched with curl aren't quarantined, but clear it in case.
 xattr -dr com.apple.quarantine "$dest/Iris.app" 2>/dev/null || true
 
-echo "Installed Iris in $dest. Opening it…"
+version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dest/Iris.app/Contents/Info.plist" 2>/dev/null || echo "?")"
+build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$dest/Iris.app/Contents/Info.plist" 2>/dev/null || echo "?")"
+echo "Installed Iris $version (build $build) in $dest. Opening it…"
 open "$dest/Iris.app"
