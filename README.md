@@ -78,40 +78,43 @@ with its first 30 lines.
 
 ## Using it
 
-- **Devices** in the sidebar are the Macs you message: a green dot when
-  one is online (a hollow ring when not), its name and ID, and either an
-  unread count or its latency. **Nearby** lists Macs on the network you
-  haven't messaged; click one to start a chat, which is what saves (pins)
-  its key. Drop files on a device to send them.
-- **This Mac** at the foot of the sidebar shows **your ID** (the first 8
-  characters of your key's fingerprint); click to copy it.
-- Messages from a Mac you haven't chatted with go to **Message Requests**
-  under Devices — no sound, no badge — where you Accept or Decline.
-- **Encryption Details** (the shield in a chat's toolbar, ⌥⌘E) compares
-  safety codes: both Macs show four emoji, and if they match the key is
-  the right one. If a contact's key changes, the chat shows a warning
-  until you verify and accept it or keep the old key.
-- **+** in the sidebar toolbar: **Add Device…** (⌘N, by IP address),
-  **New Group…** (⇧⌘N, up to 8, you're the admin) and **New Room…**
-  (⌥⌘N, temporary, never saved).
-- The message field has **Nudge** (bounces their Dock and menu bar icon,
-  ⌃⌘N), **Attach** (a file up to 100 MB one-to-one, 25 MB in groups, or
-  drag and drop, ⇧⌘A), **Whisper Mode** (messages stay blurred until they
-  hover over them, ⌃⌘W) and Send. All of them are in the **Conversation**
-  menu too, with Device Info (⌘I) and Rename Device… (⌘R).
+Iris opens on **the place you're in**, not on a chat list.
+
+- **People here** run along the top: everyone on this network running
+  Iris. Click someone to open a private chat with them; it opens as a
+  panel on the right (Esc closes it). That first click is what saves
+  (pins) their key.
+- **The Room** fills the middle: one shared board for everyone at the
+  event. If nobody has opened one, open it and you're the host. If
+  there is one, **Knock**; the host clicks **Let In** (or turns on
+  **Let everyone in**). Up to 24 people. The host can remove someone,
+  who can't knock again; anyone can mute someone on their own Mac. If
+  the host leaves, hosting passes to whoever has been in longest.
+- **Leaving** (or walking away from the network) turns the Room into a
+  read-only **memento**. **Past Places** (⇧⌘P) keeps them as postcards;
+  switch off **Keep a memento** in the Room's people list to keep nothing.
+- **Elsewhere** (top right) holds chats with people who aren't here,
+  groups, private rooms, **Message Requests** and Past Places. Their
+  messages wait in an outbox for up to 7 days.
+- **The rainbow arc**: sending draws a spectrum arc to the person or
+  the Room. It fades once the message is delivered.
+- **Live** (⌃⌘L, the waves button in a chat): when both of you turn it
+  on, you see each other's words as they're typed.
+- **Glass drops**: while Iris is in the background, short messages,
+  @mentions of your name in the Room and knocks float on your desktop as
+  glass cards you can answer right there (Settings › General).
+- In a chat: **Nudge** (⌃⌘N), **Attach** (⇧⌘A, up to 100 MB one-to-one,
+  25 MB in groups, or drag and drop), **Whisper Mode** (⌃⌘W, blurred
+  until hovered), **Encryption Details** (⌥⌘E, compare four emoji to
+  verify), **Device Info** (⌘I), **Rename Device…** (⌘R).
+- **+** in the toolbar: **Add Device…** (⌘N, by IP address), **New
+  Group…** (⇧⌘N, up to 8), **New Private Room…** (⌥⌘N, invite-only and
+  never saved).
 - **⌘K** searches chats and runs commands; type **/** in a chat for the
-  same commands (`/nudge`, `/whisper`, `/room 30m`, `/verify`, …).
-- Messages wait in an outbox for up to 7 days and are sent as soon as the
-  other Mac is reachable. Under your last message you'll see Sending…,
-  Sent or Delivered (saved on their Mac).
-- **Settings › Appearance**: a theme from the Iris spectrum (Iris,
-  Rose, Amber, Lime, Aqua, Sky, Violet or Spectrum) that colours
-  everything, glass included; Light/Dark/System; **Clear** Liquid Glass,
-  far more transparent with a polished, reflective edge; and
-  **See-through window** to let the desktop show through the
-  conversation.
-- **View › Text Size** (⌘+, ⌘−, ⌘0) or **Settings › Messages** sets the
-  message text size, 85% to 200%.
+  same commands.
+- **Settings › Appearance**: a theme from the Iris spectrum that colours
+  everything, glass included; Light/Dark/System; **Clear** Liquid Glass;
+  **See-through window**. **View › Text Size** (⌘+, ⌘−, ⌘0).
 
 ## If discovery doesn't work
 

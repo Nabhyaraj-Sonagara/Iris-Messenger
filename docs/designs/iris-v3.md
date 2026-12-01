@@ -1,6 +1,7 @@
 # Iris v3: the Room
 
-**Status:** Draft for approval. Nothing here is built yet.
+**Status:** Approved (Room cap 24; hosts can remove people). Built; see
+"As built" at the end for where the build differs from this draft.
 **Audience:** friends at events: hackathons, LAN parties, conferences,
 workshops, a house full of people with laptops.
 
@@ -284,3 +285,25 @@ Each phase ships with CI green and the app launch-tested:
    in the Room, or only in private threads?
 3. Should a host be able to **remove** someone after letting them in?
    (Proposed: yes, and they can't knock again for that event.)
+
+## As built
+
+- **Mementos are JSON files, not SwiftData.** Each Room is one file
+  under `Iris/Places` (`PlaceArchive`), saved as posts arrive. Rooms
+  never mix with contacts or chats, and a file per Room can't be damaged
+  by a schema migration, so schema v3 wasn't needed.
+- **Today's memory-only rooms stay, as private rooms** (invite-only,
+  never saved; New Private Room…, `/room`). Replacing them would have
+  removed a tested feature for no gain; the place Room is the one in the
+  middle of the window.
+- **Removing someone** is in the Room's people list; they get the new
+  roster, the Room becomes their memento, and their knocks are refused.
+- **Typing indicators in the Room** aren't built (open question 2 had no
+  answer); private chats keep theirs.
+- **Live** uses two optional fields on `typing` payloads (`liveOn`,
+  `liveDraft`) instead of separate `liveOffer`/`liveAccept` kinds: each
+  side says whether its own Live is on, and drafts flow only while both
+  are. Capability `live`.
+- **Code:** `PlaceRules` (pure rules, tested), `PlaceEngine` (protocol),
+  `PlaceArchive`, `PlaceViews` (window, people strip, lobby, board, Past
+  Places), `GlassDrops`, `RainbowArc`. Tests: `PlaceTests.swift`.
