@@ -54,6 +54,7 @@ jobs:
           echo "==== Crashes and restarts ===="
           grep -nE "Restarting after|encountered an error|Crash|crashed|Fatal error|Thread [0-9]+ Crashed|Testing failed|\*\* TEST" build/xcodebuild.log | head -n 40 || true
           grep -nE -A 12 "Fatal error|encountered an error" build/xcodebuild.log | head -n 60 || true
+          grep -nE -B 8 -A 45 "Program crashed" build/xcodebuild.log | head -n 120 || true
           exit $status
 
       - name: Coverage gate
