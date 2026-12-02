@@ -16,10 +16,10 @@ enum ArcSpace {
 @Observable
 final class ArcCenter {
     /// Iris's flight, start to finish.
-    static let drawDuration: TimeInterval = 0.9
+    nonisolated static let drawDuration: TimeInterval = 0.9
     /// The hand-off: burst, rise and fade.
-    static let fadeDuration: TimeInterval = 0.8
-    static let maxHold: TimeInterval = 8
+    nonisolated static let fadeDuration: TimeInterval = 0.8
+    nonisolated static let maxHold: TimeInterval = 8
 
     struct Arc: Identifiable {
         let id = UUID()
