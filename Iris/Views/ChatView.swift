@@ -14,13 +14,12 @@ struct ChatView: View {
     @Environment(ArcCenter.self) private var arcs: ArcCenter?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.localDeviceID) private var localDeviceID
-    @Query private var rawMessages: [Message]
     @Query private var conversationMatches: [Conversation]
     @Query private var contacts: [Contact]
 
     @State private var draft = ""
-    /// The message being edited in the composer, if any.
-    @State private var editingID: UUID?
+    /// Which message is being edited, and how much history is loaded.
+    @State private var editor = ThreadEditor()
     @State private var showingFileImporter = false
     @State private var showingGroupInfo = false
     @State private var showingDeviceInfo = false
@@ -31,12 +30,10 @@ struct ChatView: View {
     init(conversationID: UUID, onClose: (() -> Void)? = nil) {
         self.conversationID = conversationID
         self.onClose = onClose
-        _rawMessages = Query(filter: Queries.messagePredicate(conversationID))
         _conversationMatches = Query(filter: Queries.conversationPredicate(conversationID))
     }
 
-    /// Every conversation is ordered by (lamport, senderID, id).
-    private var messages: [Message] { Ordering.sorted(rawMessages) }
+    private var editingID: UUID? { editor.editingID }
     private var conversation: Conversation? { conversationMatches.first }
     private var isGroup: Bool { conversation?.isGroup == true }
     private var isReadOnly: Bool { conversation?.removedSelf == true }
@@ -83,7 +80,8 @@ struct ChatView: View {
     }
 
     var body: some View {
-        messageList
+        ThreadList(conversationID: conversationID, isGroup: isGroup, isReadOnly: isReadOnly,
+                   encryptionNote: encryptionNote, openedAt: openedAt, limit: editor.limit, editor: editor)
             .safeAreaInset(edge: .top, spacing: 0) {
                 VStack(spacing: 0) {
                     header
@@ -102,6 +100,7 @@ struct ChatView: View {
                 if isGroup { showingGroupInfo = true } else { showingDeviceInfo = true }
             }
             .onChange(of: draft) { _, newValue in viewModel.draftChanged(newValue, in: conversationID) }
+            .onChange(of: editor.editingID) { _, id in draft = id == nil ? "" : editor.text }
             .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [.item],
                           allowsMultipleSelection: true) { result in
                 if case .success(let urls) = result {
@@ -220,60 +219,9 @@ struct ChatView: View {
             .padding(.bottom, Space.s4)
     }
 
-    // MARK: - Messages
-
-    private var messageList: some View {
-        let messages = self.messages
-        let rows = ChatLayout.rows(messages.map {
-            ChatLayout.Entry(senderID: $0.senderID, timestamp: $0.timestamp, isSystem: $0.isSystem)
-        })
-        return ScrollView {
-            LazyVStack(spacing: 0) {
-                NoticeCapsule(systemImage: "lock.shield", text: encryptionNote)
-                    .padding(.top, Space.s3)
-                    .padding(.bottom, Space.s2)
-                if messages.isEmpty {
-                    emptyState.padding(.top, 72)
-                }
-                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                    if let day = rows[index].dayHeader {
-                        DayHeader(date: day)
-                    }
-                    MessageBubbleView(message: message, isGroup: isGroup,
-                                      startsRun: rows[index].startsRun || rows[index].dayHeader != nil,
-                                      endsRun: rows[index].endsRun,
-                                      arriving: message.senderID != localDeviceID && message.timestamp > openedAt,
-                                      onEdit: viewModel.canEdit(message) ? { beginEditing(message) } : nil,
-                                      isEditing: editingID == message.id)
-                }
-                if let draft = viewModel.liveDrafts[conversationID] {
-                    LiveDraftBubble(text: draft)
-                } else if !typingNames.isEmpty {
-                    TypingIndicatorBubble(name: typingNames.first)
-                        .transition(.opacity)
-                }
-            }
-            .padding(.horizontal, Space.s4)
-            .padding(.bottom, Space.s3)
-        }
-        .defaultScrollAnchor(.bottom)
-        .softScrollEdges()
-        .animation(Motion.standard, value: typingNames)
-    }
-
     private var encryptionNote: String {
         isGroup ? "Messages in \(title) are end-to-end encrypted to each member."
                 : "Messages with \(title) are end-to-end encrypted."
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: Space.s2) {
-            Text("No messages yet").serif(.titleSerif)
-            Text("Say hello, or drop a file here to send it.")
-                .font(.irisCallout)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Composer
@@ -295,20 +243,18 @@ struct ChatView: View {
 
     // MARK: - Editing
 
-    private func beginEditing(_ message: Message) {
-        editingID = message.id
-        draft = message.text
-    }
-
     private func cancelEditing() {
-        editingID = nil
+        editor.cancel()
         draft = ""
     }
 
-    /// ↑ in an empty composer edits your last message.
+    /// ↑ in an empty composer edits your last message. One fetch, only
+    /// when asked.
     private func editLast() {
-        guard let last = messages.last(where: { viewModel.canEdit($0) }) else { return }
-        beginEditing(last)
+        guard !isReadOnly else { return }
+        let mine = Ordering.sorted(viewModel.conversations.messages(in: conversationID))
+            .last { ThreadList.isEditable($0, me: localDeviceID) }
+        if let mine { editor.begin(mine) }
     }
 
     @ViewBuilder
@@ -333,10 +279,142 @@ struct ChatView: View {
         }
         draft = ""
         if line.hasPrefix("/"), viewModel.runSlashLine(line) { return }
-        guard let id = viewModel.send(line, whisper: whisperMode, in: conversationID), !reduceMotion else { return }
+        guard let message = viewModel.sendMessage(line, whisper: whisperMode, in: conversationID),
+              !reduceMotion else { return }
         let targets = (peerDeviceID.map { ["person:\($0)"] } ?? []) + ["row:\(conversationID)", "thread:\(conversationID)"]
-        let viewModel = self.viewModel
-        arcs?.launch(from: "send:\(conversationID)", to: targets) { viewModel.isDelivered(id) }
+        // Reads the message's status directly: no store fetch per check.
+        arcs?.launch(from: "send:\(conversationID)", to: targets) {
+            message.modelContext != nil && message.status == .delivered
+        }
+    }
+}
+
+// MARK: - The thread
+
+/// What the thread and the composer share: which message is being edited
+/// and how much history is loaded. A reference, so handing it to
+/// `ThreadList` never makes SwiftUI think the list's inputs changed.
+@MainActor
+@Observable
+final class ThreadEditor {
+    static let page = 200
+
+    private(set) var editingID: UUID?
+    @ObservationIgnored private(set) var text = ""
+    /// How many of the newest messages the thread shows.
+    var limit = ThreadEditor.page
+
+    func begin(_ message: Message) {
+        text = message.text
+        editingID = message.id
+    }
+
+    func cancel() { editingID = nil }
+}
+
+/// The messages of one conversation. Kept apart from `ChatView` so that
+/// typing, presence updates and the header never re-run it: it only
+/// redraws when its messages change. Shows the newest `limit` messages,
+/// with Show Earlier above them.
+private struct ThreadList: View {
+    let conversationID: UUID
+    let isGroup: Bool
+    let isReadOnly: Bool
+    let encryptionNote: String
+    let openedAt: Date
+    let limit: Int
+    let editor: ThreadEditor
+
+    @Environment(\.localDeviceID) private var localDeviceID
+    @Query private var newest: [Message]
+
+    init(conversationID: UUID, isGroup: Bool, isReadOnly: Bool, encryptionNote: String,
+         openedAt: Date, limit: Int, editor: ThreadEditor) {
+        self.conversationID = conversationID
+        self.isGroup = isGroup
+        self.isReadOnly = isReadOnly
+        self.encryptionNote = encryptionNote
+        self.openedAt = openedAt
+        self.limit = limit
+        self.editor = editor
+        var descriptor = FetchDescriptor<Message>(predicate: Queries.messagePredicate(conversationID),
+                                                  sortBy: [SortDescriptor(\.lamport, order: .reverse)])
+        descriptor.fetchLimit = limit
+        _newest = Query(descriptor)
+    }
+
+    /// Your own text, not a file or an event.
+    static func isEditable(_ message: Message, me: String) -> Bool {
+        message.senderID == me && !message.isSystem && !message.isAttachment
+    }
+
+    var body: some View {
+        // Every conversation is ordered by (lamport, senderID, id).
+        let messages = Ordering.sorted(newest)
+        let rows = ChatLayout.rows(messages.map {
+            ChatLayout.Entry(senderID: $0.senderID, timestamp: $0.timestamp, isSystem: $0.isSystem)
+        })
+        let editingID = editor.editingID
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                if newest.count >= limit {
+                    Button("Show Earlier Messages") { editor.limit += ThreadEditor.page }
+                        .plainAccentButtonStyle()
+                        .font(.irisLabel)
+                        .padding(.top, Space.s3)
+                }
+                NoticeCapsule(systemImage: "lock.shield", text: encryptionNote)
+                    .padding(.top, Space.s3)
+                    .padding(.bottom, Space.s2)
+                if messages.isEmpty {
+                    VStack(spacing: Space.s2) {
+                        Text("No messages yet").serif(.titleSerif)
+                        Text("Say hello, or drop a file here to send it.")
+                            .font(.irisCallout)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 72)
+                }
+                ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                    if let day = rows[index].dayHeader {
+                        DayHeader(date: day)
+                    }
+                    MessageBubbleView(message: message, isGroup: isGroup,
+                                      startsRun: rows[index].startsRun || rows[index].dayHeader != nil,
+                                      endsRun: rows[index].endsRun,
+                                      arriving: message.senderID != localDeviceID && message.timestamp > openedAt,
+                                      onEdit: !isReadOnly && Self.isEditable(message, me: localDeviceID)
+                                          ? { editor.begin(message) } : nil,
+                                      isEditing: editingID == message.id)
+                }
+                TypingTail(conversationID: conversationID)
+            }
+            .padding(.horizontal, Space.s4)
+            .padding(.bottom, Space.s3)
+        }
+        .defaultScrollAnchor(.bottom)
+        .softScrollEdges()
+    }
+}
+
+/// The other person typing, or their Live draft. Its own view, so typing
+/// never redraws the thread above it.
+private struct TypingTail: View {
+    let conversationID: UUID
+    @Environment(IrisViewModel.self) private var viewModel
+
+    var body: some View {
+        let typingNames = viewModel.typingNames(in: conversationID)
+        Group {
+            if let draft = viewModel.liveDrafts[conversationID] {
+                LiveDraftBubble(text: draft)
+            } else if !typingNames.isEmpty {
+                TypingIndicatorBubble(name: typingNames.first)
+                    .transition(.opacity)
+            }
+        }
+        .animation(Motion.standard, value: typingNames)
     }
 }
 

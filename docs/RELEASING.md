@@ -6,6 +6,32 @@ Iris is distributed for free, outside the Mac App Store, with a
 paid Apple Developer ID, so friends approve the first launch once with
 "Open Anyway".
 
+## Nightly updates (what's on now)
+
+Every build the Package workflow publishes to the rolling `nightly`
+release is also an update: the workflow signs `Iris.zip` with Sparkle's
+EdDSA key and publishes `appcast.xml` next to it. Installed copies read
+`https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/appcast.xml`
+every 6 hours (`SUFeedURL`, `SUScheduledCheckInterval` in Info.plist).
+
+- The public key is `SUPublicEDKey` in `Iris/Resources/Info.plist`.
+- The private key must be the repository secret
+  **`SPARKLE_ED_PRIVATE_KEY`** (Settings → Secrets and variables →
+  Actions → New repository secret): the base64 Ed25519 seed, one line.
+  Until it is set, the workflow publishes builds without an appcast and
+  installed copies find no updates.
+- The `CFBundleVersion` of each build is the Package run number, so
+  every build is newer than the last.
+- Builds from `claude/**` branches publish to `nightly` too, so they
+  are offered as updates. To update only from `main`, restrict the
+  workflow's `push.branches`.
+- Builds are ad-hoc signed. Sparkle accepts them because the EdDSA
+  signature checks out; never change the EdDSA key and the signing
+  identity in the same build, or installed copies will refuse it.
+- If the private key is lost or leaks: generate a new pair (section 2),
+  replace `SUPublicEDKey` and the secret, and tell everyone to run the
+  install command once.
+
 ## One-time setup
 
 ### 1. Create the self-signed certificate

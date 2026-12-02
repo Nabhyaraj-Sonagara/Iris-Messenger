@@ -62,8 +62,11 @@ General shows where Iris is running from).
 
 ### Updating and removing
 
-- To update, run the install command again. Every push to `main`
-  publishes a new build to the nightly release.
+- Iris updates itself: every few hours it checks the nightly release
+  and offers the new build (Settings › General › **Check Now** checks
+  straight away). Copies installed before updates were switched on need
+  the install command once more; after that they update themselves.
+- You can still run the install command again at any time.
 - To remove Iris, quit it and delete it from Applications. Your messages
   and settings stay in `~/Library/Containers/com.iris.app`; delete that
   folder too to remove everything. The identity key is the

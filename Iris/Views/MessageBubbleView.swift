@@ -54,6 +54,9 @@ struct MessageBubbleView: View {
     @Environment(\.messageTextScale) private var textScale
 
     @State private var isHovering = false
+    /// The delivery tooltip needs an outbox fetch; only do it while the
+    /// pointer is over the status.
+    @State private var hoveringStatus = false
     @FocusState private var isFocused: Bool
 
     private var isFromMe: Bool { message.senderID == localDeviceID }
@@ -221,7 +224,9 @@ struct MessageBubbleView: View {
             }
             Text(DateLabel.time(message.timestamp))
             if isFromMe {
-                statusLabel.help(statusHelp)
+                statusLabel
+                    .onHover { hoveringStatus = $0 }
+                    .help(hoveringStatus ? statusHelp : quickStatusHelp)
             }
         }
         .font(.irisCaption)
@@ -246,6 +251,17 @@ struct MessageBubbleView: View {
             Label("Refused", systemImage: "nosign")
                 .labelStyle(.titleAndIcon)
                 .foregroundStyle(Palette.danger)
+        }
+    }
+
+    /// The tooltip without a fetch, until the pointer arrives.
+    private var quickStatusHelp: String {
+        switch message.status {
+        case .queued, .receiving: return "Waiting to send…"
+        case .sent: return "Sent"
+        case .delivered: return "Delivered"
+        case .failed: return "Not sent"
+        case .refused: return "Refused"
         }
     }
 

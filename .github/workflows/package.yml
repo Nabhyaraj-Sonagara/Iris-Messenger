@@ -81,13 +81,39 @@ jobs:
           cp scripts/install.sh dist/install.sh
           shasum -a 256 dist/Iris.zip | tee dist/Iris.zip.sha256
 
+      - name: Sign the update and write the appcast
+        env:
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+          SPARKLE_VERSION: "2.6.4"
+        run: |
+          if [ -z "$SPARKLE_ED_PRIVATE_KEY" ]; then
+            echo "::warning::SPARKLE_ED_PRIVATE_KEY is not set: no appcast, so installed copies won't update themselves. See docs/RELEASING.md."
+            exit 0
+          fi
+          curl -fsSL -o sparkle.tar.xz \
+            "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+          mkdir -p sparkle appcast && tar -xf sparkle.tar.xz -C sparkle
+          cp dist/Iris.zip appcast/
+          echo "$SPARKLE_ED_PRIVATE_KEY" | sparkle/bin/generate_appcast --ed-key-file - \
+            --download-url-prefix "https://github.com/${GITHUB_REPOSITORY}/releases/download/nightly/" \
+            --maximum-versions 1 appcast 2>&1 | tee appcast.log
+          # generate_appcast warns when the key doesn't match the app's
+          # SUPublicEDKey; such an update would be refused, so stop here.
+          if grep -qiE "does not match|mismatch|error" appcast.log; then
+            echo "::error::The Sparkle private key doesn't match SUPublicEDKey in Info.plist"
+            exit 1
+          fi
+          grep -q "sparkle:edSignature" appcast/appcast.xml
+          cp appcast/appcast.xml dist/appcast.xml
+
       - name: Publish the nightly pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' build/Build/Products/Release/Iris.app/Contents/Info.plist)"
           gh release delete nightly --cleanup-tag --yes || true
-          gh release create nightly dist/Iris.zip dist/Iris.zip.sha256 dist/install.sh \
+          extra=""; [ -f dist/appcast.xml ] && extra=dist/appcast.xml
+          gh release create nightly dist/Iris.zip dist/Iris.zip.sha256 dist/install.sh $extra \
             --target "$GITHUB_SHA" --prerelease \
             --title "Iris $version (build $GITHUB_RUN_NUMBER)" \
             --notes "Latest build of \`${GITHUB_REF_NAME}\` at ${GITHUB_SHA::7}.
