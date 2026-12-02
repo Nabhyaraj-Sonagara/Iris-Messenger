@@ -97,15 +97,21 @@ struct ArcLayer: View {
     @Environment(\.irisStyle) private var style
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: center.arcs.isEmpty)) { context in
-            Canvas { canvas, _ in
-                for arc in center.arcs {
-                    IrisFlight(arc: arc, now: context.date, robe: style.accent).draw(in: &canvas)
+        // Nothing at all in the window while no one is flying.
+        if !center.arcs.isEmpty {
+            TimelineView(.animation(minimumInterval: 1 / 60)) { context in
+                Canvas { canvas, _ in
+                    for arc in center.arcs {
+                        IrisFlight(arc: arc, now: context.date, robe: style.accent).draw(in: &canvas)
+                    }
                 }
             }
+            // Rendered on the GPU in one pass. The drawing uses no filters
+            // (blur would force a full-window offscreen layer every frame).
+            .drawingGroup()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 
@@ -172,13 +178,17 @@ struct IrisFlight {
         let t5 = tangent(0.5)
         let side: CGFloat = (-t5.dy * bow.dx + t5.dx * bow.dy) >= 0 ? 1 : -1
 
-        var glow = canvas
-        glow.opacity = opacity * 0.35
-        glow.addFilter(.blur(radius: 8))
+        // A soft glow from two wide, faint strokes: as cheap as a line.
         var spine = Path()
         spine.addLines(ts.map(point))
-        glow.stroke(spine, with: .linearGradient(Gradient(colors: Palette.prism), startPoint: arc.from, endPoint: arc.to),
-                    style: StrokeStyle(lineWidth: Self.bandWidth * 7, lineCap: .round, lineJoin: .round))
+        let shading = GraphicsContext.Shading.linearGradient(Gradient(colors: Palette.prism),
+                                                             startPoint: arc.from, endPoint: arc.to)
+        for (width, alpha) in [(CGFloat(9), 0.07), (CGFloat(6), 0.10)] {
+            var glow = canvas
+            glow.opacity = opacity * alpha
+            glow.stroke(spine, with: shading,
+                        style: StrokeStyle(lineWidth: Self.bandWidth * width, lineCap: .round, lineJoin: .round))
+        }
 
         var bands = canvas
         bands.opacity = opacity
@@ -229,11 +239,12 @@ struct IrisFlight {
         let beat = CGFloat(sin(time * 17))
         let wingGradient = Gradient(colors: Palette.prism)
 
-        // A soft light around her.
+        // A soft light around her: a radial fade, no blur.
         var halo = ctx
         halo.opacity = 0.2
-        halo.addFilter(.blur(radius: 6))
-        halo.fill(Path(ellipseIn: CGRect(x: -12, y: -14, width: 24, height: 26)), with: .color(.white))
+        halo.fill(Path(ellipseIn: CGRect(x: -16, y: -18, width: 32, height: 34)),
+                  with: .radialGradient(Gradient(colors: [.white, .white.opacity(0)]),
+                                        center: CGPoint(x: 0, y: -1), startRadius: 0, endRadius: 16))
 
         // Far wing, a beat behind and dimmer.
         var far = ctx

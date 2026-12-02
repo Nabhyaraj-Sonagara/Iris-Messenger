@@ -11,6 +11,8 @@ final class MessageEdits {
     nonisolated static let maxLength = 4000
 
     private(set) var editedAt: [UUID: Date] = [:]
+    /// Goes up on every edit, so caches keyed on it know to refresh.
+    private(set) var version = 0
     @ObservationIgnored private let file: URL?
 
     /// `file` nil keeps edits in memory only (tests).
@@ -31,6 +33,7 @@ final class MessageEdits {
     func record(_ id: UUID, at: Date) -> Bool {
         if let known = editedAt[id], known >= at { return false }
         editedAt[id] = at
+        version += 1
         save()
         return true
     }

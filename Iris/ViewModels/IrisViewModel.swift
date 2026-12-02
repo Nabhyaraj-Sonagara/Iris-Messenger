@@ -169,6 +169,12 @@ final class IrisViewModel: UIEventSink {
         conversations.send(text: text, whisper: whisper, in: conversationID)?.id
     }
 
+    /// Sends and returns the message itself, so a caller can watch its
+    /// status without fetching it again.
+    func sendMessage(_ text: String, whisper: Bool, in conversationID: UUID) -> Message? {
+        conversations.send(text: text, whisper: whisper, in: conversationID)
+    }
+
     // MARK: Editing
 
     var edits: MessageEdits { conversations.edits }
@@ -407,6 +413,24 @@ final class IrisViewModel: UIEventSink {
     func presence(forDevice deviceID: String) -> PeerPresence? {
         guard let session = router.session(forDevice: deviceID) else { return nil }
         return presence[session.peerID]
+    }
+
+    private struct PreviewKey: Equatable {
+        let activity: Date
+        let edits: Int
+    }
+
+    @ObservationIgnored private var previewCache: [UUID: (key: PreviewKey, value: (text: String, date: Date)?)] = [:]
+
+    /// `preview(of:)`, fetched again only when the chat has new activity or
+    /// something was edited. The Chats column calls this for every row on
+    /// every redraw, so it must not hit the store each time.
+    func cachedPreview(of conversation: Conversation) -> (text: String, date: Date)? {
+        let key = PreviewKey(activity: conversation.lastActivityAt, edits: edits.version)
+        if let hit = previewCache[conversation.id], hit.key == key { return hit.value }
+        let value = preview(of: conversation.id)
+        previewCache[conversation.id] = (key, value)
+        return value
     }
 
     /// One line for the sidebar: the newest message, file or event.

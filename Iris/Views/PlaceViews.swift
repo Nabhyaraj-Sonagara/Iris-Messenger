@@ -237,8 +237,9 @@ struct ChatsRail: View {
                     ForEach(threads) { conversation in
                         RailButton(isSelected: viewModel.selectedConversationID == conversation.id,
                                    action: { toggle(conversation.id) }) {
-                            ChatRow(conversation: conversation,
-                                    title: viewModel.title(of: conversation),
+                            ChatRow(title: viewModel.title(of: conversation),
+                                    preview: viewModel.cachedPreview(of: conversation),
+                                    isGroup: conversation.isGroup,
                                     unread: viewModel.unreadCounts[conversation.id] ?? 0)
                         }
                         .arcAnchor("row:\(conversation.id)", in: arcs)
@@ -293,38 +294,12 @@ private struct RailButton<Label: View>: View {
 }
 
 /// A chat's name, its last message and when, and how many are unread.
+/// The preview comes from the view model's cache, not a query per row.
 private struct ChatRow: View {
-    let conversation: Conversation
     let title: String
+    let preview: (text: String, date: Date)?
+    let isGroup: Bool
     let unread: Int
-
-    @Environment(\.localDeviceID) private var localDeviceID
-    @Query private var latest: [Message]
-
-    init(conversation: Conversation, title: String, unread: Int) {
-        self.conversation = conversation
-        self.title = title
-        self.unread = unread
-        var descriptor = FetchDescriptor<Message>(predicate: Queries.messagePredicate(conversation.id),
-                                                  sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
-        descriptor.fetchLimit = 1
-        _latest = Query(descriptor)
-    }
-
-    private var preview: String {
-        guard let message = latest.first else { return conversation.isGroup ? "Group" : "No messages yet" }
-        let body: String
-        if let event = message.systemEvent {
-            body = event
-        } else if message.isWhisper && message.senderID != localDeviceID {
-            body = "Whisper"
-        } else if let name = message.attachmentName {
-            body = "📎 \(name)"
-        } else {
-            body = message.text
-        }
-        return message.senderID == localDeviceID && !message.isSystem ? "You: \(body)" : body
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.hair) {
@@ -334,7 +309,7 @@ private struct ChatRow: View {
                     .fontWeight(unread > 0 ? .semibold : .medium)
                     .lineLimit(2)
                 Spacer(minLength: 0)
-                if let date = latest.first?.timestamp {
+                if let date = preview?.date {
                     Text(DateLabel.day(date) == "Today" ? DateLabel.time(date) : DateLabel.day(date))
                         .font(.irisCaption)
                         .foregroundStyle(Palette.inkFaint)
@@ -342,7 +317,7 @@ private struct ChatRow: View {
                 }
             }
             HStack(spacing: Space.s2) {
-                Text(preview)
+                Text(preview?.text ?? (isGroup ? "Group" : "No messages yet"))
                     .font(.irisCaption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

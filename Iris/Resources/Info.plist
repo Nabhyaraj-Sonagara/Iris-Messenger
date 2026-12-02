@@ -41,18 +41,19 @@
 		<string>_iris._tcp</string>
 	</array>
 
-	<!-- Sparkle (Technical Plan §12). SUPublicEDKey is empty until the
-	     author runs generate_keys (docs/RELEASING.md); the updater stays
-	     off while it is empty. -->
+	<!-- Sparkle (Technical Plan §12). Updates come from the rolling
+	     `nightly` release: the Package workflow signs each build's zip with
+	     the private key in the SPARKLE_ED_PRIVATE_KEY secret and publishes
+	     appcast.xml beside it (docs/RELEASING.md). -->
 	<key>SUFeedURL</key>
-	<string>https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/latest/download/appcast.xml</string>
+	<string>https://github.com/Nabhyaraj-Sonagara/Iris-Messenger/releases/download/nightly/appcast.xml</string>
 	<key>SUPublicEDKey</key>
-	<string></string>
+	<string>itZABIkFwoIY0VO/e/jlMJS7wDkudg3EtjpNIlr4n/8=</string>
 	<key>SUEnableInstallerLauncherService</key>
 	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<true/>
 	<key>SUScheduledCheckInterval</key>
-	<integer>86400</integer>
+	<integer>21600</integer>
 </dict>
 </plist>
