@@ -27,7 +27,7 @@ struct IrisApp: App {
                 .irisTheme(theme)
                 .environment(theme)
                 .environment(updater)
-                .frame(minWidth: 720, minHeight: 460)
+                .frame(minWidth: 900, minHeight: 480)
                 .task {
                     appDelegate.app = app
                     app.updater = updater

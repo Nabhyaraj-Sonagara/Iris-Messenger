@@ -471,6 +471,10 @@ final class MessageRouter: FileApprover {
         switch payload.kind {
         case .message:
             await receiveMessage(payload, from: info)
+        case .edit:
+            if conversations?.receiveEdit(payload, from: info.deviceID) == true {
+                await sendAck(payload.id, to: info)
+            }
         case .ack:
             handleAck(payload, from: info)
         case .nudge:
@@ -596,6 +600,20 @@ final class MessageRouter: FileApprover {
         save()
         for recipient in Set(rows.map(\.recipientID)) { scheduleFlush(recipient) }
         return rows
+    }
+
+    /// After an edit: open rows for the message carry the new text, so a
+    /// recipient who hasn't had it yet gets the edited version.
+    func rewriteOpenRows(messageID: UUID, text: String) {
+        var changed = false
+        for row in fetchRows(Queries.outbox(messageID: messageID)) where row.state.isOpen && row.kind == .message {
+            guard var payload = row.decodedPayload, payload.kind == .message else { continue }
+            payload.text = text
+            guard let data = try? WireCoding.encoder().encode(payload) else { continue }
+            row.payload = data
+            changed = true
+        }
+        if changed { save() }
     }
 
     static func outboxKind(for kind: PayloadKind) -> OutboxKind {

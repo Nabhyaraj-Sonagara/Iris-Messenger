@@ -80,7 +80,8 @@ final class AppModel {
         let router = MessageRouter(transport: session, context: context, identity: identity,
                                    attachments: attachments)
         let conversations = ConversationService(context: context, identity: identity, router: router,
-                                                attachments: attachments, ui: nil)
+                                                attachments: attachments, ui: nil,
+                                                edits: MessageEdits(file: paths.edits))
         let rooms = RoomStore()
         let viewModel = IrisViewModel(identity: identity, router: router,
                                          conversations: conversations, attachments: attachments,

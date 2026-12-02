@@ -16,6 +16,7 @@ struct PlaceWindow: View {
         VStack(spacing: 0) {
             PeopleStrip()
             HStack(alignment: .top, spacing: Space.s3) {
+                ChatsRail()
                 Group {
                     if places.isInside {
                         RoomBoard()
@@ -23,7 +24,7 @@ struct PlaceWindow: View {
                         RoomLobby()
                     }
                 }
-                .frame(minWidth: 340, maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
 
                 if let id = viewModel.selectedConversationID {
                     ThreadPanel(conversationID: id)
@@ -50,6 +51,7 @@ struct PlaceWindow: View {
                     Button("New Group…") { viewModel.activeSheet = .groupComposer }
                     Button("New Private Room…") { viewModel.activeSheet = .roomComposer(durationSeconds: nil) }
                     Divider()
+                    Button("Message Requests…") { viewModel.activeSheet = .requests }
                     Button("Past Places…") { viewModel.showingPastPlaces = true }
                 } label: {
                     Label("Add", systemImage: "plus")
@@ -62,8 +64,9 @@ struct PlaceWindow: View {
 
 // MARK: - People strip
 
-/// Everyone on this network running Iris, then Elsewhere: people and
-/// groups who aren't here. Click someone to open a private thread.
+/// Everyone on this network running Iris, by full name. Click someone to
+/// open a private thread. Chats with people who aren't here are in the
+/// Chats column.
 struct PeopleStrip: View {
     @Environment(ArcCenter.self) private var arcs: ArcCenter?
     @Environment(IrisViewModel.self) private var viewModel
@@ -96,30 +99,26 @@ struct PeopleStrip: View {
 
     var body: some View {
         let people = self.people
-        HStack(spacing: Space.s2) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: Space.s2) {
-                    if people.isEmpty {
-                        Text("Looking for people nearby…")
-                            .font(.irisCaption)
-                            .foregroundStyle(Palette.inkFaint)
-                            .padding(.horizontal, Space.s2)
-                    }
-                    ForEach(people) { person in
-                        PersonChip(person: person,
-                                   unread: unread(for: person),
-                                   isOpen: isOpen(person),
-                                   isOpening: viewModel.openingPeerID == person.peerID) {
-                            open(person)
-                        }
-                        .arcAnchor("person:\(person.deviceID ?? person.peerID)", in: arcs)
-                    }
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Space.s2) {
+                if people.isEmpty {
+                    Text("Looking for people nearby…")
+                        .font(.irisCaption)
+                        .foregroundStyle(Palette.inkFaint)
+                        .padding(.horizontal, Space.s2)
                 }
-                .padding(.vertical, Space.s2)
-                .padding(.horizontal, Space.s3)
+                ForEach(people) { person in
+                    PersonChip(person: person,
+                               unread: unread(for: person),
+                               isOpen: isOpen(person),
+                               isOpening: viewModel.openingPeerID == person.peerID) {
+                        open(person)
+                    }
+                    .arcAnchor("person:\(person.deviceID ?? person.peerID)", in: arcs)
+                }
             }
-            ElsewhereMenu()
-                .padding(.trailing, Space.s3)
+            .padding(.vertical, Space.s2)
+            .padding(.horizontal, Space.s3)
         }
     }
 
@@ -159,12 +158,11 @@ private struct PersonChip: View {
             HStack(spacing: 6) {
                 if isOpening {
                     ProgressView().controlSize(.mini)
-                } else {
-                    PresenceDot(online: true)
                 }
-                Text(person.name.split(separator: " ").first.map(String.init) ?? person.name)
+                Text(person.name)
                     .font(.irisLabel)
                     .lineLimit(1)
+                    .fixedSize()
                 UnreadBadge(count: unread)
             }
             .padding(.horizontal, 10)
@@ -184,8 +182,10 @@ private struct PersonChip: View {
     }
 }
 
-/// People and groups who aren't here, message requests and past places.
-private struct ElsewhereMenu: View {
+/// The home screen's left column: every chat you have, here or not,
+/// with message requests on top. Click one to open it beside the Room.
+struct ChatsRail: View {
+    @Environment(ArcCenter.self) private var arcs: ArcCenter?
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(\.localDeviceID) private var localDeviceID
     @Query(sort: \Conversation.lastActivityAt, order: .reverse) private var conversations: [Conversation]
@@ -200,47 +200,157 @@ private struct ElsewhereMenu: View {
         }
     }
 
-    private var totalUnread: Int { viewModel.unreadCounts.values.reduce(0, +) }
+    private let shape = RoundedRectangle(cornerRadius: Radius.xl, style: .continuous)
 
     var body: some View {
-        Menu {
-            Section("Chats") {
-                if threads.isEmpty {
-                    Text("No chats yet")
-                }
-                ForEach(threads.prefix(30)) { conversation in
-                    Button {
-                        viewModel.selectedConversationID = conversation.id
-                    } label: {
-                        let unread = viewModel.unreadCounts[conversation.id] ?? 0
-                        let online = conversation.memberIDs.contains {
-                            $0 != localDeviceID && viewModel.isOnline(deviceID: $0)
+        let threads = self.threads
+        let rooms = viewModel.rooms.sortedRooms
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Chats")
+                .serif(.titleSerif)
+                .padding(.horizontal, Space.s4)
+                .padding(.top, Space.s3)
+                .padding(.bottom, Space.s2)
+            ScrollView {
+                LazyVStack(spacing: Space.hair) {
+                    if requestCount > 0 {
+                        RailButton(isSelected: false, action: { viewModel.activeSheet = .requests }) {
+                            HStack(spacing: Space.s2) {
+                                Image(systemName: "tray").foregroundStyle(.tint)
+                                Text("Message Requests").font(.irisHeadline)
+                                Spacer(minLength: 0)
+                                UnreadBadge(count: requestCount)
+                            }
                         }
-                        Text("\(online ? "● " : "○ ")\(viewModel.title(of: conversation))\(unread > 0 ? "  (\(unread))" : "")")
+                    }
+                    ForEach(rooms) { room in
+                        RailButton(isSelected: viewModel.selectedConversationID == room.id,
+                                   action: { toggle(room.id) }) {
+                            VStack(alignment: .leading, spacing: Space.hair) {
+                                Text(room.title).font(.irisHeadline).lineLimit(2)
+                                Text("Private room · \(room.members.count) people")
+                                    .font(.irisCaption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    ForEach(threads) { conversation in
+                        RailButton(isSelected: viewModel.selectedConversationID == conversation.id,
+                                   action: { toggle(conversation.id) }) {
+                            ChatRow(conversation: conversation,
+                                    title: viewModel.title(of: conversation),
+                                    unread: viewModel.unreadCounts[conversation.id] ?? 0)
+                        }
+                        .arcAnchor("row:\(conversation.id)", in: arcs)
+                    }
+                    if threads.isEmpty && rooms.isEmpty {
+                        Text("No chats yet. Click someone above to start one.")
+                            .font(.irisCallout)
+                            .foregroundStyle(.secondary)
+                            .padding(Space.s3)
                     }
                 }
+                .padding(.horizontal, Space.s2)
+                .padding(.bottom, Space.s3)
             }
-            ForEach(viewModel.rooms.sortedRooms) { room in
-                Button("Private room: \(room.title)") { viewModel.selectedConversationID = room.id }
+            .softScrollEdges()
+        }
+        .frame(width: 250)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Palette.surfaceSunken.opacity(0.6), in: shape)
+        .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
+    }
+
+    private func toggle(_ id: UUID) {
+        viewModel.selectedConversationID = viewModel.selectedConversationID == id ? nil : id
+    }
+}
+
+/// One row in the Chats column: a button with a selected wash.
+private struct RailButton<Label: View>: View {
+    let isSelected: Bool
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, Space.s3)
+                .padding(.vertical, Space.s2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    RoundedRectangle(cornerRadius: Radius.md, style: .continuous)
+                        .fill(isSelected ? AnyShapeStyle(.tint.opacity(0.20))
+                              : hovering ? AnyShapeStyle(Palette.hairline) : AnyShapeStyle(Color.clear))
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// A chat's name, its last message and when, and how many are unread.
+private struct ChatRow: View {
+    let conversation: Conversation
+    let title: String
+    let unread: Int
+
+    @Environment(\.localDeviceID) private var localDeviceID
+    @Query private var latest: [Message]
+
+    init(conversation: Conversation, title: String, unread: Int) {
+        self.conversation = conversation
+        self.title = title
+        self.unread = unread
+        var descriptor = FetchDescriptor<Message>(predicate: Queries.messagePredicate(conversation.id),
+                                                  sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
+        descriptor.fetchLimit = 1
+        _latest = Query(descriptor)
+    }
+
+    private var preview: String {
+        guard let message = latest.first else { return conversation.isGroup ? "Group" : "No messages yet" }
+        let body: String
+        if let event = message.systemEvent {
+            body = event
+        } else if message.isWhisper && message.senderID != localDeviceID {
+            body = "Whisper"
+        } else if let name = message.attachmentName {
+            body = "📎 \(name)"
+        } else {
+            body = message.text
+        }
+        return message.senderID == localDeviceID && !message.isSystem ? "You: \(body)" : body
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.hair) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.s2) {
+                Text(title)
+                    .font(.irisHeadline)
+                    .fontWeight(unread > 0 ? .semibold : .medium)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                if let date = latest.first?.timestamp {
+                    Text(DateLabel.day(date) == "Today" ? DateLabel.time(date) : DateLabel.day(date))
+                        .font(.irisCaption)
+                        .foregroundStyle(Palette.inkFaint)
+                        .fixedSize()
+                }
             }
-            Divider()
-            Button(requestCount > 0 ? "Message Requests (\(requestCount))…" : "Message Requests…") {
-                viewModel.activeSheet = .requests
-            }
-            Button("Past Places…") { viewModel.showingPastPlaces = true }
-        } label: {
-            HStack(spacing: 4) {
-                Text("Elsewhere").font(.irisLabel)
-                if totalUnread > 0 { UnreadBadge(count: totalUnread) }
+            HStack(spacing: Space.s2) {
+                Text(preview)
+                    .font(.irisCaption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                UnreadBadge(count: unread)
             }
         }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .glassSurface(in: Capsule(), weight: .strong)
-        .help("Chats with people who aren't here, requests and past places")
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -384,6 +494,7 @@ struct RoomBoard: View {
     @Environment(\.messageTextScale) private var textScale
     @State private var draft = ""
     @State private var showingPeople = false
+    @State private var editingID: UUID?
 
     private var visiblePosts: [PlacePost] {
         places.posts.filter { !places.isMuted($0.senderID) }
@@ -413,7 +524,9 @@ struct RoomBoard: View {
                     }
                     PostRow(post: post, fromMe: post.senderID == localDeviceID,
                             startsRun: rows[index].startsRun || rows[index].dayHeader != nil,
-                            endsRun: rows[index].endsRun)
+                            endsRun: rows[index].endsRun,
+                            onEdit: post.senderID == localDeviceID ? { beginEditing(post) } : nil,
+                            isEditing: editingID == post.id)
                 }
             }
             .padding(.horizontal, Space.s4)
@@ -428,18 +541,37 @@ struct RoomBoard: View {
                     KnockNotice(knock: knock)
                 }
             }
-            .padding(.top, Space.s1)
+            .padding(.vertical, Space.s2)
+            .panelHeaderBackground()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerBar(draft: $draft, placeholder: "Say something to the room…", onSend: send, arcKey: "send:room")
+            ComposerBar(draft: $draft, placeholder: "Say something to the room…", onSend: send, arcKey: "send:room",
+                        isEditing: editingID != nil, onCancelEdit: cancelEditing, onEditLast: editLast)
         }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.xl, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Radius.xl, style: .continuous).stroke(Palette.hairline, lineWidth: 1) }
+    }
+
+    private func beginEditing(_ post: PlacePost) {
+        editingID = post.id
+        draft = post.text
+    }
+
+    private func cancelEditing() {
+        editingID = nil
+        draft = ""
+    }
+
+    private func editLast() {
+        guard let last = places.posts.last(where: { $0.senderID == localDeviceID }) else { return }
+        beginEditing(last)
     }
 
     private var header: some View {
         HStack(spacing: Space.s3) {
             if let roster = places.roster {
                 VStack(alignment: .leading, spacing: Space.hair) {
-                    Text(roster.name).serif(.titleSerif).lineLimit(1)
+                    Text(roster.name).serif(.titleSerif).lineLimit(2)
                         .arcAnchor("board", in: arcs)
                     Text(places.isHost ? "You're hosting · \(roster.members.count) inside"
                                        : "Hosted by \(roster.host?.name ?? "someone") · \(roster.members.count) inside")
@@ -469,6 +601,11 @@ struct RoomBoard: View {
 
     private func send() {
         let text = draft
+        if let editingID {
+            cancelEditing()
+            Task { await places.edit(editingID, to: text) }
+            return
+        }
         draft = ""
         guard PlaceRules.validText(text) != nil else { return }
         if !reduceMotion { arcs?.launch(from: "send:room", to: ["board"]) { true } }
@@ -482,6 +619,8 @@ private struct PostRow: View {
     let fromMe: Bool
     let startsRun: Bool
     let endsRun: Bool
+    var onEdit: (() -> Void)?
+    var isEditing = false
 
     @Environment(\.messageTextScale) private var textScale
 
@@ -501,9 +640,17 @@ private struct PostRow: View {
                     .padding(.horizontal, Space.s3)
                     .padding(.vertical, Space.s2)
                     .bubble(fromMe: fromMe, position: BubblePosition(startsRun: startsRun, endsRun: endsRun))
+                    .opacity(isEditing ? 0.55 : 1)
                     .textSelection(.enabled)
-                if endsRun {
-                    Text(DateLabel.time(post.sentAt))
+                    .contextMenu {
+                        if let onEdit { Button("Edit", action: onEdit) }
+                        Button("Copy") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(post.text, forType: .string)
+                        }
+                    }
+                if endsRun || post.editedAt != nil {
+                    Text(post.editedAt != nil ? "Edited · \(DateLabel.time(post.sentAt))" : DateLabel.time(post.sentAt))
                         .font(.irisCaption)
                         .foregroundStyle(Palette.inkFaint)
                         .padding(.horizontal, Space.s1)

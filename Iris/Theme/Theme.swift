@@ -606,6 +606,12 @@ extension View {
         background { SurfaceBackground().ignoresSafeArea() }
     }
 
+    /// A panel's title bar: frosted, tinted, with a hairline under it, so
+    /// the thread scrolls cleanly beneath instead of under the name.
+    func panelHeaderBackground() -> some View {
+        background { PanelHeaderBackground().ignoresSafeArea(edges: .top) }
+    }
+
     /// A secondary button: glass on macOS 26, bordered before.
     @ViewBuilder
     func glassButtonStyle() -> some View {
@@ -623,6 +629,19 @@ extension View {
     /// A tertiary, inline action in the accent colour.
     func plainAccentButtonStyle() -> some View {
         buttonStyle(.borderless).foregroundStyle(.tint)
+    }
+}
+
+private struct PanelHeaderBackground: View {
+    @Environment(\.irisStyle) private var style
+
+    var body: some View {
+        Rectangle()
+            .fill(.bar)
+            .overlay { style.tint.opacity(0.06) }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Palette.hairline).frame(height: 1)
+            }
     }
 }
 

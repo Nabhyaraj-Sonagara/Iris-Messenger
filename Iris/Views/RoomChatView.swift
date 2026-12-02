@@ -63,11 +63,13 @@ struct RoomChatView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             HStack(spacing: Space.s3) {
                 VStack(alignment: .leading, spacing: Space.hair) {
-                    Text(room.title).font(.irisTitle).lineLimit(1)
+                    Text(room.title).font(.irisTitle).lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("\(room.members.count) people · private, not saved")
                         .font(.irisCaption)
                         .foregroundStyle(.secondary)
                 }
+                .layoutPriority(1)
                 Spacer(minLength: Space.s2)
                 countdown(room)
                 HStack(spacing: Space.s1) {
@@ -87,10 +89,12 @@ struct RoomChatView: View {
                 }
                 .padding(3)
                 .glassSurface(in: Capsule(), weight: .strong)
+                .fixedSize()
             }
             .padding(.leading, Space.s4)
             .padding(.trailing, Space.s3)
             .padding(.vertical, Space.s2)
+            .panelHeaderBackground()
         }
         .surfaceBackground()
     }

@@ -75,6 +75,10 @@ enum PayloadKind: String, Codable, Sendable {
     case placePost
     case placeLeave
     case placeHandoff
+    /// Edits a message you sent: `editOf` names it, `text` is the new text.
+    case edit
+    /// Edits a post you made on the Room's board (`place.post`, same ID).
+    case placeEdit
     /// A kind from a newer build; skipped on receipt.
     case unknown
 
@@ -89,7 +93,8 @@ enum PayloadKind: String, Codable, Sendable {
 
     var isPlace: Bool {
         switch self {
-        case .placeKnock, .placeAdmit, .placeDeny, .placeRoster, .placePost, .placeLeave, .placeHandoff:
+        case .placeKnock, .placeAdmit, .placeDeny, .placeRoster, .placePost, .placeLeave, .placeHandoff,
+             .placeEdit:
             return true
         default:
             return false
@@ -159,6 +164,8 @@ struct SecurePayload: Codable, Sendable {
     /// Live on, and their draft as it stands.
     var liveOn: Bool?
     var liveDraft: String?
+    /// `edit`: the message being edited.
+    var editOf: UUID?
 
     init(kind: PayloadKind,
          id: UUID = UUID(),
@@ -185,7 +192,8 @@ struct SecurePayload: Codable, Sendable {
          nonce: Data? = nil,
          place: PlacePayload? = nil,
          liveOn: Bool? = nil,
-         liveDraft: String? = nil) {
+         liveDraft: String? = nil,
+         editOf: UUID? = nil) {
         self.kind = kind
         self.id = id
         self.text = text
@@ -212,13 +220,14 @@ struct SecurePayload: Codable, Sendable {
         self.place = place
         self.liveOn = liveOn
         self.liveDraft = liveDraft
+        self.editOf = editOf
     }
 
     private enum CodingKeys: String, CodingKey {
         case kind, id, text, isWhisper, sentAt, echo
         case fileName, fileSize, totalChunks, chunkIndex, chunk, fileDecision
         case isTyping, conversationID, lamport, epoch, transcript, deviceID, name
-        case roster, epochs, commit, nonce, place, liveOn, liveDraft
+        case roster, epochs, commit, nonce, place, liveOn, liveDraft, editOf
     }
 
     /// `kind` and `id` are required; every other field is optional so older
@@ -251,12 +260,13 @@ struct SecurePayload: Codable, Sendable {
         place = try c.decodeIfPresent(PlacePayload.self, forKey: .place)
         liveOn = try c.decodeIfPresent(Bool.self, forKey: .liveOn)
         liveDraft = try c.decodeIfPresent(String.self, forKey: .liveDraft)
+        editOf = try c.decodeIfPresent(UUID.self, forKey: .editOf)
     }
 }
 
 /// Capabilities advertised in `hello` / `helloAck`.
 enum Capability: String, CaseIterable, Sendable {
-    case ack, groups, rooms, verify, place, live
+    case ack, groups, rooms, verify, place, live, edit
 
     static let advertised: [Capability] = Capability.allCases
     static var advertisedRaw: [String] { advertised.map(\.rawValue) }
@@ -278,8 +288,11 @@ enum Capability: String, CaseIterable, Sendable {
             return .ack
         case .verifyCommit, .verifyNonce, .verifyReveal:
             return .verify
-        case .placeKnock, .placeAdmit, .placeDeny, .placeRoster, .placePost, .placeLeave, .placeHandoff:
+        case .placeKnock, .placeAdmit, .placeDeny, .placeRoster, .placePost, .placeLeave, .placeHandoff,
+             .placeEdit:
             return .place
+        case .edit:
+            return .edit
         case .ping, .pong, .ready, .fileReply, .unknown:
             return nil
         }

@@ -80,10 +80,13 @@ with its first 30 lines.
 
 Iris opens on **the place you're in**, not on a chat list.
 
-- **People here** run along the top: everyone on this network running
-  Iris. Click someone to open a private chat with them; it opens as a
-  panel on the right (Esc closes it). That first click is what saves
-  (pins) their key.
+- **People here** run along the top, by full name: everyone on this
+  network running Iris. Click someone to open a private chat with them;
+  it opens as a panel on the right (Esc closes it). That first click is
+  what saves (pins) their key.
+- **Chats** run down the left: every chat you have, here or not, with
+  the last message, plus groups, private rooms and **Message Requests**.
+  Messages to people who aren't here wait in an outbox for up to 7 days.
 - **The Room** fills the middle: one shared board for everyone at the
   event. If nobody has opened one, open it and you're the host. If
   there is one, **Knock**; the host clicks **Let In** (or turns on
@@ -93,11 +96,14 @@ Iris opens on **the place you're in**, not on a chat list.
 - **Leaving** (or walking away from the network) turns the Room into a
   read-only **memento**. **Past Places** (⇧⌘P) keeps them as postcards;
   switch off **Keep a memento** in the Room's people list to keep nothing.
-- **Elsewhere** (top right) holds chats with people who aren't here,
-  groups, private rooms, **Message Requests** and Past Places. Their
-  messages wait in an outbox for up to 7 days.
-- **The rainbow arc**: sending draws a spectrum arc to the person or
-  the Room. It fades once the message is delivered.
+- **Iris delivers**: when you send, a tiny Iris, the winged messenger
+  goddess, flies your message to the person (or the Room) with a rainbow
+  unfurling behind her. She waits there until it's delivered, lets it go
+  in a burst of colour and rises away. Off under Reduce Motion.
+- **Edit** any message you sent: right-click › **Edit**, or press **↑**
+  in an empty composer to edit your last one. Return saves, Esc cancels.
+  Edited messages say so, for everyone. Works in chats, groups and the
+  Room.
 - **Live** (⌃⌘L, the waves button in a chat): when both of you turn it
   on, you see each other's words as they're typed.
 - **Glass drops**: while Iris is in the background, short messages,
@@ -109,7 +115,7 @@ Iris opens on **the place you're in**, not on a chat list.
   verify), **Device Info** (⌘I), **Rename Device…** (⌘R).
 - **+** in the toolbar: **Add Device…** (⌘N, by IP address), **New
   Group…** (⇧⌘N, up to 8), **New Private Room…** (⌥⌘N, invite-only and
-  never saved).
+  never saved), **Message Requests…** and **Past Places…**.
 - **⌘K** searches chats and runs commands; type **/** in a chat for the
   same commands.
 - **Settings › Appearance**: a theme from the Iris spectrum that colours

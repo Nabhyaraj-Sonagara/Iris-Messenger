@@ -128,6 +128,23 @@ macOS icon grid for the asset catalog; for an Icon Composer `.icon`
 (macOS 26), import the three SVGs as layers and let Icon Composer add the
 glass. `design/icon/iris-mark.svg` is the mark used in the app.
 
+## Editing messages
+
+- `edit` payloads (capability `edit`) carry `editOf` (the message) and the
+  new `text`; they go through the outbox like messages, so an offline
+  peer gets the edit later. Only the sender can edit, only text, and only
+  while they're still in the chat. A receiver ignores an edit older than
+  one it already applied (`sentAt`), and doesn't ack an edit whose
+  message hasn't arrived yet, so it comes again. Outbox rows for the
+  original that haven't gone out are rewritten with the new text.
+- Which messages were edited lives in `Iris/edits.json` (`MessageEdits`),
+  not in SwiftData: the store's schema is unversioned beyond v2, and a
+  new attribute would need a staged migration. Fold it into the schema
+  with the next migration.
+- Room posts: `placeEdit` re-sends the post with the same ID and
+  `editedAt`; only its sender, rate-limited like posts. Private rooms
+  (invite-only, never saved) can't be edited.
+
 ## Left for the author
 
 These need your Mac, your accounts or your secrets (see `docs/RELEASING.md`):
