@@ -8,7 +8,7 @@ import Observation
 @Observable
 final class MessageEdits {
     /// Edited text may be at most this long, like a Room post.
-    static let maxLength = 4000
+    nonisolated static let maxLength = 4000
 
     private(set) var editedAt: [UUID: Date] = [:]
     @ObservationIgnored private let file: URL?
