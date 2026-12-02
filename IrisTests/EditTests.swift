@@ -31,6 +31,8 @@ final class MessageEditTests: XCTestCase {
         guard let mine = h.service.send(text: "hi", whisper: false, in: id) else { return XCTFail("not sent") }
         XCTAssertFalse(h.service.edit(mine.id, to: "   "), "empty edits are refused")
         XCTAssertFalse(h.service.edit(mine.id, to: "hi"), "no change, no edit")
+        // Let the send's outbox flush finish before the store goes away.
+        await h.settle()
     }
 
     func testReceivedEditReplacesTheTextAndIsAcked() async throws {
