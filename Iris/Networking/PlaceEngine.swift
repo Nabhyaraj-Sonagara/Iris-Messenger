@@ -226,6 +226,17 @@ final class PlaceEngine {
         await broadcast(.placePost, PlacePayload(roomID: roster.roomID, post: post), in: roster)
     }
 
+    /// Changes the text of a post you made, for everyone in the Room.
+    func edit(_ postID: UUID, to text: String) async {
+        guard let roster, let clean = PlaceRules.validText(text),
+              let index = posts.firstIndex(where: { $0.id == postID && $0.senderID == me.deviceID }),
+              posts[index].text != clean else { return }
+        let edited = posts[index].edited(to: clean, at: clock())
+        posts[index] = edited
+        saveRecord()
+        await broadcast(.placeEdit, PlacePayload(roomID: roster.roomID, post: edited), in: roster)
+    }
+
     func toggleMute(_ deviceID: String) {
         if muted.contains(deviceID) { muted.remove(deviceID) } else { muted.insert(deviceID) }
     }
@@ -265,6 +276,8 @@ final class PlaceEngine {
             await receiveRoster(place, from: info)
         case .placePost:
             receivePost(place, from: info)
+        case .placeEdit:
+            receiveEdit(place, from: info)
         case .placeLeave:
             guard let roster, isHost, roster.roomID == place.roomID,
                   roster.member(info.deviceID)?.publicKey == info.publicKey else { return }
@@ -351,6 +364,18 @@ final class PlaceEngine {
         posts = PlaceRules.merging([stored], into: posts)
         saveRecord()
         if !muted.contains(member.deviceID) { onPost?(stored) }
+    }
+
+    /// An edit of a post: only its sender may make one.
+    private func receiveEdit(_ place: PlacePayload, from info: SessionInfo) {
+        guard let roster, roster.roomID == place.roomID, let post = place.post,
+              post.senderID == info.deviceID,
+              let member = roster.member(info.deviceID), member.publicKey == info.publicKey,
+              let text = PlaceRules.validText(post.text),
+              let index = posts.firstIndex(where: { $0.id == post.id && $0.senderID == info.deviceID }),
+              limiter.allow(info.deviceID, at: clock()) else { return }
+        posts[index] = posts[index].edited(to: text, at: clock())
+        saveRecord()
     }
 
     // MARK: - Every second

@@ -25,12 +25,15 @@ final class ConversationService {
     let attachments: AttachmentStore
     weak var ui: UIEventSink?
     weak var rooms: RoomStore?
+    /// Which messages were edited.
+    let edits: MessageEdits
     var clock: () -> Date = Date.init
 
     private var lastTypingSentAt: [UUID: Date] = [:]
 
     init(context: ModelContext, identity: Identity, router: MessageRouter,
-         attachments: AttachmentStore, ui: UIEventSink?) {
+         attachments: AttachmentStore, ui: UIEventSink?, edits: MessageEdits? = nil) {
+        self.edits = edits ?? MessageEdits(file: nil)
         self.context = context
         self.identity = identity
         self.router = router
@@ -242,6 +245,58 @@ final class ConversationService {
                        recipients: recipients(of: conversation))
         lastTypingSentAt[conversationID] = nil
         return message
+    }
+
+    // MARK: - Editing
+
+    /// Whether this Mac may edit a message: your own text, in a chat
+    /// you're still in.
+    func canEdit(_ message: Message) -> Bool {
+        guard message.senderID == me, !message.isSystem, !message.isAttachment,
+              let conversation = conversation(message.conversationID) else { return false }
+        return !conversation.removedSelf
+    }
+
+    /// Changes the text of a message you sent and tells everyone in the
+    /// chat. Rows that haven't gone out yet carry the new text too.
+    @discardableResult
+    func edit(_ messageID: UUID, to text: String) -> Bool {
+        guard let message = messages(id: messageID).first(where: { $0.senderID == me }), canEdit(message),
+              let clean = MessageEdits.validText(text), clean != message.text,
+              let conversation = conversation(message.conversationID) else { return false }
+        let now = clock()
+        message.text = clean
+        edits.record(messageID, at: now)
+        save()
+        router.rewriteOpenRows(messageID: messageID, text: clean)
+        let payload = SecurePayload(kind: .edit, text: clean, isWhisper: message.isWhisper,
+                                    sentAt: now.timeIntervalSince1970,
+                                    conversationID: conversation.isGroup ? conversation.id : nil,
+                                    editOf: messageID)
+        router.enqueue(payload, messageID: payload.id, conversationID: conversation.id,
+                       recipients: recipients(of: conversation))
+        return true
+    }
+
+    /// An `edit` from `deviceID`. Returns whether to ack it: false only
+    /// while the message it edits hasn't arrived yet, so it's sent again.
+    func receiveEdit(_ payload: SecurePayload, from deviceID: String) -> Bool {
+        guard let target = payload.editOf, let text = payload.text.flatMap(MessageEdits.validText) else { return true }
+        let conversationID = payload.conversationID ?? Conversation.directID(me, deviceID)
+        let candidates = messages(id: target)
+        guard !candidates.isEmpty else { return false }
+        guard let message = candidates.first(where: { $0.senderID == deviceID && $0.conversationID == conversationID }),
+              !message.isSystem, !message.isAttachment else { return true }
+        if payload.conversationID != nil, !isMember(deviceID, of: conversationID) { return true }
+        if edits.record(target, at: Date(timeIntervalSince1970: payload.sentAt)) {
+            message.text = text
+            save()
+        }
+        return true
+    }
+
+    private func messages(id: UUID) -> [Message] {
+        (try? context.fetch(Queries.messages(id: id))) ?? []
     }
 
     func recipients(of conversation: Conversation) -> [String] {

@@ -43,6 +43,10 @@ struct MessageBubbleView: View {
     var endsRun = true
     /// Just came in: rises 4 pt and fades in. History never animates.
     var arriving = false
+    /// Puts this message in the composer to edit. Nil when it can't be edited.
+    var onEdit: (() -> Void)?
+    /// Being edited right now: the bubble dims slightly.
+    var isEditing = false
 
     @Environment(IrisViewModel.self) private var viewModel
     @Environment(MessageRouter.self) private var router
@@ -57,9 +61,11 @@ struct MessageBubbleView: View {
     private var progress: Double? { viewModel.transferProgress[message.id] }
     private var position: BubblePosition { BubblePosition(startsRun: startsRun, endsRun: endsRun) }
 
-    /// Problems always show their status, even mid-run.
+    private var isEdited: Bool { viewModel.isEdited(message.id) }
+
+    /// Problems and edits always show, even mid-run.
     private var showsMeta: Bool {
-        endsRun || message.status == .failed || message.status == .refused || message.arrivedLate
+        endsRun || message.status == .failed || message.status == .refused || message.arrivedLate || isEdited
     }
 
     var body: some View {
@@ -112,13 +118,18 @@ struct MessageBubbleView: View {
             .padding(.horizontal, Space.s3)
             .padding(.vertical, Space.s2)
             .bubble(fromMe: isFromMe, position: position)
+            .opacity(isEditing ? 0.55 : 1)
             .overlay { if obscured { WhisperHint() } }
             .animation(Motion.reveal, value: obscured)
+            .animation(Motion.quick, value: isEditing)
             .onHover { isHovering = $0 }
             .focusable(message.isWhisper && !isFromMe)
             .focused($isFocused)
             .textSelection(.enabled)
             .contextMenu {
+                if let onEdit {
+                    Button("Edit", action: onEdit)
+                }
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(message.text, forType: .string)
@@ -203,6 +214,10 @@ struct MessageBubbleView: View {
             }
             if message.arrivedLate {
                 Text("Arrived late ·").italic()
+            }
+            if isEdited {
+                Text("Edited ·")
+                    .help(viewModel.edits.editedAt[message.id].map { "Edited \(DateLabel.time($0))" } ?? "Edited")
             }
             Text(DateLabel.time(message.timestamp))
             if isFromMe {

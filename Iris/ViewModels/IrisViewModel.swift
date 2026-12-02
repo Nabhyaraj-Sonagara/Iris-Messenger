@@ -169,6 +169,23 @@ final class IrisViewModel: UIEventSink {
         conversations.send(text: text, whisper: whisper, in: conversationID)?.id
     }
 
+    // MARK: Editing
+
+    var edits: MessageEdits { conversations.edits }
+
+    func canEdit(_ message: Message) -> Bool { conversations.canEdit(message) }
+
+    func isEdited(_ messageID: UUID) -> Bool { conversations.edits.isEdited(messageID) }
+
+    /// Saves an edit; shows why when it can't be made.
+    func edit(_ messageID: UUID, to text: String) {
+        guard MessageEdits.validText(text) != nil else {
+            showNotice("A message can't be empty or longer than \(MessageEdits.maxLength) characters")
+            return
+        }
+        conversations.edit(messageID, to: text)
+    }
+
     func isDelivered(_ messageID: UUID) -> Bool {
         conversations.message(messageID)?.status == .delivered
     }

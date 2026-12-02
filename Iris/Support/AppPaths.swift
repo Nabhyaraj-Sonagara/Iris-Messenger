@@ -20,6 +20,8 @@ struct AppPaths: Sendable {
     var v1Store: URL { base.appendingPathComponent("default.store") }
     /// v1's attachments folder.
     var v1Attachments: URL { base.appendingPathComponent("LanLink/Attachments", isDirectory: true) }
+    /// Which messages were edited (`MessageEdits`).
+    var edits: URL { base.appendingPathComponent("Iris/edits.json") }
     var backups: URL { base.appendingPathComponent("Iris/backups", isDirectory: true) }
 
     static func timestamp(_ date: Date = Date()) -> String {

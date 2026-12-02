@@ -19,6 +19,8 @@ struct ChatView: View {
     @Query private var contacts: [Contact]
 
     @State private var draft = ""
+    /// The message being edited in the composer, if any.
+    @State private var editingID: UUID?
     @State private var showingFileImporter = false
     @State private var showingGroupInfo = false
     @State private var showingDeviceInfo = false
@@ -122,7 +124,9 @@ struct ChatView: View {
     private var header: some View {
         HStack(spacing: Space.s3) {
             VStack(alignment: .leading, spacing: Space.hair) {
-                Text(title).font(.irisTitle).lineLimit(1)
+                Text(title).font(.irisTitle)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .arcAnchor("thread:\(conversationID)", in: arcs)
                 Text(subtitle)
                     .font(typingNames.isEmpty && !isGroup ? .irisMonoCaption : .irisCaption)
@@ -130,6 +134,7 @@ struct ChatView: View {
                     .foregroundStyle(typingNames.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tint))
                     .lineLimit(1)
             }
+            .layoutPriority(1)
             Spacer(minLength: Space.s2)
             HStack(spacing: Space.s1) {
                 if !isGroup, viewModel.canGoLive(conversationID) || viewModel.liveMine.contains(conversationID) {
@@ -179,10 +184,12 @@ struct ChatView: View {
             }
             .padding(3)
             .glassSurface(in: Capsule(), weight: .strong)
+            .fixedSize()
         }
         .padding(.leading, Space.s4)
         .padding(.trailing, Space.s3)
         .padding(.vertical, Space.s2)
+        .panelHeaderBackground()
     }
 
     private var liveHelp: String {
@@ -235,7 +242,9 @@ struct ChatView: View {
                     MessageBubbleView(message: message, isGroup: isGroup,
                                       startsRun: rows[index].startsRun || rows[index].dayHeader != nil,
                                       endsRun: rows[index].endsRun,
-                                      arriving: message.senderID != localDeviceID && message.timestamp > openedAt)
+                                      arriving: message.senderID != localDeviceID && message.timestamp > openedAt,
+                                      onEdit: viewModel.canEdit(message) ? { beginEditing(message) } : nil,
+                                      isEditing: editingID == message.id)
                 }
                 if let draft = viewModel.liveDrafts[conversationID] {
                     LiveDraftBubble(text: draft)
@@ -273,12 +282,33 @@ struct ChatView: View {
         ComposerBar(draft: $draft,
                     placeholder: "Message \(title)",
                     isWhisper: whisperMode,
-                    suggestions: draft.hasPrefix("/") ? viewModel.commandContext() : nil,
+                    suggestions: draft.hasPrefix("/") && editingID == nil ? viewModel.commandContext() : nil,
                     onSend: send,
                     onNudge: isOnline ? { viewModel.sendNudge(in: conversationID) } : nil,
                     onAttach: { showingFileImporter = true },
                     onToggleWhisper: { viewModel.toggleWhisper(in: conversationID) },
-                    arcKey: "send:\(conversationID)")
+                    arcKey: "send:\(conversationID)",
+                    isEditing: editingID != nil,
+                    onCancelEdit: cancelEditing,
+                    onEditLast: editLast)
+    }
+
+    // MARK: - Editing
+
+    private func beginEditing(_ message: Message) {
+        editingID = message.id
+        draft = message.text
+    }
+
+    private func cancelEditing() {
+        editingID = nil
+        draft = ""
+    }
+
+    /// ↑ in an empty composer edits your last message.
+    private func editLast() {
+        guard let last = messages.last(where: { viewModel.canEdit($0) }) else { return }
+        beginEditing(last)
     }
 
     @ViewBuilder
@@ -296,10 +326,15 @@ struct ChatView: View {
     private func send() {
         let line = draft
         guard !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if let editingID {
+            viewModel.edit(editingID, to: line)
+            cancelEditing()
+            return
+        }
         draft = ""
         if line.hasPrefix("/"), viewModel.runSlashLine(line) { return }
         guard let id = viewModel.send(line, whisper: whisperMode, in: conversationID), !reduceMotion else { return }
-        let targets = (peerDeviceID.map { ["person:\($0)"] } ?? []) + ["thread:\(conversationID)"]
+        let targets = (peerDeviceID.map { ["person:\($0)"] } ?? []) + ["row:\(conversationID)", "thread:\(conversationID)"]
         let viewModel = self.viewModel
         arcs?.launch(from: "send:\(conversationID)", to: targets) { viewModel.isDelivered(id) }
     }
@@ -323,6 +358,11 @@ struct ComposerBar: View {
     var onToggleWhisper: (() -> Void)?
     /// Where rainbow arcs start from.
     var arcKey: String?
+    /// Editing a message you sent: Send saves, Esc cancels.
+    var isEditing = false
+    var onCancelEdit: (() -> Void)?
+    /// ↑ in an empty field: edit your last message.
+    var onEditLast: (() -> Void)?
 
     @Environment(\.messageTextScale) private var textScale
     @Environment(ArcCenter.self) private var arcs: ArcCenter?
@@ -332,7 +372,21 @@ struct ComposerBar: View {
 
     var body: some View {
         VStack(spacing: Space.s2) {
-            if draft.hasPrefix("/") {
+            if isEditing {
+                HStack(spacing: Space.s2) {
+                    Image(systemName: "pencil")
+                    Text("Editing message").font(.irisLabel)
+                    Spacer()
+                    Button("Cancel") { onCancelEdit?() }
+                        .plainAccentButtonStyle()
+                        .font(.irisLabel)
+                        .help("Cancel editing (Esc)")
+                }
+                .font(.irisCaption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, Space.s3)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if draft.hasPrefix("/") {
                 SlashSuggestionsView(draft: draft, context: suggestions)
             }
             HStack(alignment: .bottom, spacing: Space.s1) {
@@ -356,6 +410,16 @@ struct ComposerBar: View {
                     .lineLimit(1...6)
                     .focused($focused)
                     .onSubmit(onSend)
+                    .onKeyPress(.escape) {
+                        guard isEditing, let onCancelEdit else { return .ignored }
+                        onCancelEdit()
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        guard draft.isEmpty, let onEditLast else { return .ignored }
+                        onEditLast()
+                        return .handled
+                    }
                     .padding(.horizontal, Space.s1)
                     .padding(.vertical, 6)
                     .frame(minHeight: 30)
@@ -366,13 +430,13 @@ struct ComposerBar: View {
                         .accessibilityLabel("Whisper Mode")
                         .accessibilityAddTraits(isWhisper ? .isSelected : [])
                 }
-                Button(action: onSend) { Image(systemName: "arrow.up") }
+                Button(action: onSend) { Image(systemName: isEditing ? "checkmark" : "arrow.up") }
                     .buttonStyle(IconButtonStyle(variant: .accent))
                     .arcAnchor(arcKey ?? "send", in: arcs)
                     .disabled(!canSend)
                     .keyboardShortcut(.defaultAction)
-                    .help("Send")
-                    .accessibilityLabel("Send")
+                    .help(isEditing ? "Save edit" : "Send")
+                    .accessibilityLabel(isEditing ? "Save Edit" : "Send")
             }
             .padding(3)
             .frame(minHeight: 38)
@@ -383,7 +447,9 @@ struct ComposerBar: View {
         .padding(.top, Space.s2)
         .padding(.bottom, Space.s3)
         .animation(Motion.reveal, value: isWhisper)
+        .animation(Motion.quick, value: isEditing)
         .onAppear { focused = true }
+        .onChange(of: isEditing) { _, editing in if editing { focused = true } }
     }
 }
 

@@ -50,6 +50,14 @@ struct PlacePost: Codable, Sendable, Equatable, Identifiable {
     let text: String
     let lamport: Int
     let sentAt: Date
+    /// Set once the sender edits the post.
+    var editedAt: Date? = nil
+
+    /// The same post with new text.
+    func edited(to text: String, at date: Date) -> PlacePost {
+        PlacePost(id: id, senderID: senderID, senderName: senderName, text: text,
+                  lamport: lamport, sentAt: sentAt, editedAt: date)
+    }
 }
 
 /// What a place payload carries, by kind:
@@ -57,7 +65,7 @@ struct PlacePost: Codable, Sendable, Equatable, Identifiable {
 /// - `placeAdmit`: `roster`, `posts` (recent history)
 /// - `placeDeny`: `roomID`
 /// - `placeRoster`, `placeHandoff`: `roster`
-/// - `placePost`: `roomID`, `post`
+/// - `placePost`, `placeEdit`: `roomID`, `post` (an edit keeps the post's ID)
 /// - `placeLeave`: `roomID`
 struct PlacePayload: Codable, Sendable, Equatable {
     let roomID: UUID
