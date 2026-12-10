@@ -43,8 +43,10 @@ struct MessageBubbleView: View {
     var endsRun = true
     /// Just came in: rises 4 pt and fades in. History never animates.
     var arriving = false
-    /// Puts this message in the composer to edit. Nil when it can't be edited.
-    var onEdit: (() -> Void)?
+    /// Puts this message in the composer to edit. Nil when it can't be
+    /// edited. A reference rather than a closure, so SwiftUI can tell an
+    /// unchanged bubble is unchanged and skip it when the thread refreshes.
+    var editor: ThreadEditor?
     /// Being edited right now: the bubble dims slightly.
     var isEditing = false
 
@@ -60,7 +62,12 @@ struct MessageBubbleView: View {
     @FocusState private var isFocused: Bool
 
     private var isFromMe: Bool { message.senderID == localDeviceID }
-    private var obscured: Bool { message.isWhisper && !isFromMe && !isHovering && !isFocused }
+    /// Only a whisper from someone else can ever be blurred. Every other
+    /// bubble carries no blur filter at all: even at radius 0 a blur makes
+    /// its own offscreen layer, and a long thread of them made every frame
+    /// of the Iris animation recomposite the whole list.
+    private var hideable: Bool { message.isWhisper && !isFromMe }
+    private var obscured: Bool { hideable && !isHovering && !isFocused }
     private var progress: Double? { viewModel.transferProgress[message.id] }
     private var position: BubblePosition { BubblePosition(startsRun: startsRun, endsRun: endsRun) }
 
@@ -117,7 +124,7 @@ struct MessageBubbleView: View {
         Text(message.text)
             .font(.irisBody(scale: textScale))
             .lineSpacing(3 * textScale)
-            .blur(radius: obscured ? 6 : 0)
+            .modifier(WhisperBlur(active: hideable, radius: obscured ? 6 : 0))
             .padding(.horizontal, Space.s3)
             .padding(.vertical, Space.s2)
             .bubble(fromMe: isFromMe, position: position)
@@ -130,8 +137,8 @@ struct MessageBubbleView: View {
             .focused($isFocused)
             .textSelection(.enabled)
             .contextMenu {
-                if let onEdit {
-                    Button("Edit", action: onEdit)
+                if let editor {
+                    Button("Edit") { editor.begin(message) }
                 }
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
@@ -154,7 +161,7 @@ struct MessageBubbleView: View {
                                onOpen: { viewModel.openAttachment(message) },
                                onSave: { viewModel.saveAttachment(message) },
                                onReveal: { viewModel.revealAttachment(message) })
-                    .blur(radius: obscured ? 6 : 0)
+                    .modifier(WhisperBlur(active: hideable, radius: obscured ? 6 : 0))
                     .onHover { isHovering = $0 }
                     .contextMenu { attachmentMenu }
             }
@@ -167,7 +174,7 @@ struct MessageBubbleView: View {
     private func imageBubble(_ url: URL) -> some View {
         let shape = position.shape(fromMe: isFromMe)
         return AttachmentThumbnailView(url: url)
-            .blur(radius: obscured ? 18 : 0)
+            .modifier(WhisperBlur(active: hideable, radius: obscured ? 18 : 0))
             .clipShape(shape)
             .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
             .overlay { if obscured { WhisperHint() } }
@@ -298,6 +305,17 @@ extension View {
     /// a 3:1 border.
     func bubble(fromMe: Bool, position: BubblePosition = .single) -> some View {
         modifier(BubbleChrome(fromMe: fromMe, position: position))
+    }
+}
+
+/// A blur only where one can be needed. `active` never changes for a given
+/// message, so the view's identity stays stable.
+private struct WhisperBlur: ViewModifier {
+    let active: Bool
+    let radius: CGFloat
+
+    func body(content: Content) -> some View {
+        if active { content.blur(radius: radius) } else { content }
     }
 }
 

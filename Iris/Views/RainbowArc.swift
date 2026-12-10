@@ -67,10 +67,13 @@ final class ArcCenter {
                         self.arcs[index].deliveredAt = now
                     }
                 }
-                self.arcs.removeAll {
+                // Only touch `arcs` when one has finished: every write
+                // redraws the layer, even when nothing was removed.
+                let finished: (Arc) -> Bool = {
                     guard let done = $0.deliveredAt else { return false }
                     return now.timeIntervalSince(done) > Self.fadeDuration
                 }
+                if self.arcs.contains(where: finished) { self.arcs.removeAll(where: finished) }
                 if self.arcs.isEmpty {
                     self.poll = nil
                     return

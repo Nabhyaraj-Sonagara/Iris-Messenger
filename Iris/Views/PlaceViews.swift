@@ -331,6 +331,26 @@ private struct ChatRow: View {
 
 // MARK: - Thread panel
 
+/// A soft shadow around a shape, drawn from the shape alone and cut away
+/// inside it, so whatever the panel shows (a blurred desktop under
+/// See-through window, say) is untouched. A plain shape's blur is drawn
+/// once and reused; nothing in the thread can make it redraw.
+private struct OutsideShadow<S: Shape>: View {
+    let shape: S
+
+    var body: some View {
+        shape.fill(.black.opacity(0.10))
+            .offset(y: 6)
+            .blur(radius: 16)
+            .mask {
+                Rectangle().padding(-64)
+                    .overlay { shape.blendMode(.destinationOut) }
+                    .compositingGroup()
+            }
+            .allowsHitTesting(false)
+    }
+}
+
 /// A private thread (or group, or private room) as a glass-edged panel.
 struct ThreadPanel: View {
     let conversationID: UUID
@@ -350,7 +370,12 @@ struct ThreadPanel: View {
         .frame(minWidth: 320, idealWidth: 400, maxWidth: 460, maxHeight: .infinity)
         .clipShape(shape)
         .overlay { shape.stroke(Palette.hairline, lineWidth: 1) }
-        .shadow(color: .black.opacity(0.10), radius: 16, y: 6)
+        // The shadow comes from a plain shape behind the panel. A shadow on
+        // the panel itself is worked out from everything inside it, every
+        // message included, whenever anything in it changes, so long
+        // threads (and every frame of the Iris animation) got slower and
+        // slower.
+        .background { OutsideShadow(shape: shape) }
     }
 
     private func close() { viewModel.selectedConversationID = nil }

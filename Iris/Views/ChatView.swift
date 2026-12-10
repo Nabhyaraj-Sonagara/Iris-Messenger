@@ -384,8 +384,8 @@ private struct ThreadList: View {
                                       startsRun: rows[index].startsRun || rows[index].dayHeader != nil,
                                       endsRun: rows[index].endsRun,
                                       arriving: message.senderID != localDeviceID && message.timestamp > openedAt,
-                                      onEdit: !isReadOnly && Self.isEditable(message, me: localDeviceID)
-                                          ? { editor.begin(message) } : nil,
+                                      editor: !isReadOnly && Self.isEditable(message, me: localDeviceID)
+                                          ? editor : nil,
                                       isEditing: editingID == message.id)
                 }
                 TypingTail(conversationID: conversationID)

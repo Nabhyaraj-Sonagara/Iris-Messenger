@@ -522,11 +522,13 @@ private struct GlassSurface<S: Shape>: ViewModifier {
         } else {
             content
                 .background {
+                    // Shadows from the shape alone, not from the text and
+                    // controls on top of it.
                     shape.fill(material).overlay { shape.fill(style.tint.opacity(tintAmount * 0.6)) }
+                        .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
+                        .shadow(color: .black.opacity(0.08), radius: 12, y: 8)
                 }
                 .overlay { shape.stroke(Palette.glassStroke, lineWidth: 1) }
-                .shadow(color: .black.opacity(0.06), radius: 1, y: 1)
-                .shadow(color: .black.opacity(0.08), radius: 12, y: 8)
         }
     }
 }
