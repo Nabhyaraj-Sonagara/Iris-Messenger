@@ -6,6 +6,9 @@ the same network, discovered with Bonjour and encrypted with Curve25519 +
 AES-256-GCM. One-to-one chats, groups of up to 8, files, nudges and
 whispers.
 
+**Website:** [nabhyaraj-sonagara.github.io/Iris](https://nabhyaraj-sonagara.github.io/Iris/)
+· [Documentation](https://nabhyaraj-sonagara.github.io/Iris/docs/)
+
 ## Install
 
 Requires macOS 14 Sonoma or later, on Apple silicon or Intel. No Xcode
